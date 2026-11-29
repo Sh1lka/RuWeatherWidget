@@ -1387,7 +1387,18 @@ namespace RuWeatherWidget
         [DllImport("user32.dll")]
         public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
         public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
         public const uint WINEVENT_OUTOFCONTEXT = 0;
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("shell32.dll")]
+        public static extern int SHQueryUserNotificationState(out int pquns);
+
+        public const int GWL_STYLE = -16;
+        public const int WS_CAPTION = 0x00C00000;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct WINDOWPOS
@@ -1547,11 +1558,18 @@ namespace RuWeatherWidget
         private IntPtr _lastOwnerTray = IntPtr.Zero;
         private WinEventDelegate _winEventProc;
         private IntPtr _hWinEventHook = IntPtr.Zero;
+        private WinEventDelegate _trayLocProc;
+        private IntPtr _hTrayLocHook = IntPtr.Zero;
+        private bool _inPosFix = false;
 
         private void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
         {
             try
             {
+                if (eventType == EVENT_OBJECT_LOCATIONCHANGE)
+                {
+                    if (hwnd == IntPtr.Zero || hwnd != _lastOwnerTray || idObject != 0) return;
+                }
                 var helper = new System.Windows.Interop.WindowInteropHelper(this);
                 if (helper.Handle != IntPtr.Zero)
                 {
@@ -1565,7 +1583,7 @@ namespace RuWeatherWidget
         {
             if (hwnd == IntPtr.Zero) return false;
             IntPtr p = hwnd;
-            for (int i = 0; i < 30; i++)
+            for (int i = 0; i < 150; i++)
             {
                 p = GetWindow(p, GW_HWNDPREV);
                 if (p == IntPtr.Zero) break;
@@ -1575,6 +1593,18 @@ namespace RuWeatherWidget
                 GetClassName(p, sb, 32);
                 string cls = sb.ToString();
                 if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return true;
+            }
+
+            // Reverse check from hTray upwards: if widget is visible and not found above hTray, it is behind or in a lower band
+            if (hTray != IntPtr.Zero && IsWindowVisible(hwnd) && IsWindowVisible(hTray))
+            {
+                IntPtr cur = hTray;
+                for (int i = 0; i < 100; i++)
+                {
+                    cur = GetWindow(cur, GW_HWNDPREV);
+                    if (cur == IntPtr.Zero) return true;
+                    if (cur == hwnd) return false;
+                }
             }
             return false;
         }
@@ -1614,11 +1644,32 @@ namespace RuWeatherWidget
                 RECT r;
                 if (!GetWindowRect(fg, out r)) return false;
 
-                // Check if foreground window covers or exceeds the entire monitor
-                return r.Left <= mi.rcMonitor.Left &&
-                       r.Top <= mi.rcMonitor.Top &&
-                       r.Right >= mi.rcMonitor.Right &&
-                       r.Bottom >= mi.rcMonitor.Bottom;
+                bool coversMonitor = r.Left <= mi.rcMonitor.Left &&
+                                     r.Top <= mi.rcMonitor.Top &&
+                                     r.Right >= mi.rcMonitor.Right &&
+                                     r.Bottom >= mi.rcMonitor.Bottom;
+                if (!coversMonitor) return false;
+
+                // When auto-hide taskbar is enabled, normal maximized windows with a title bar cover rcMonitor
+                // because rcWork == rcMonitor. Distinguish real fullscreen (YouTube, F11, borderless games).
+                try
+                {
+                    int quns;
+                    if (SHQueryUserNotificationState(out quns) == 0)
+                    {
+                        // QUNS_BUSY = 2, QUNS_RUNNING_D3D_FULL_SCREEN = 3, QUNS_PRESENTATION_MODE = 4
+                        if (quns == 2 || quns == 3 || quns == 4) return true;
+                    }
+                }
+                catch { }
+
+                int style = GetWindowLong(fg, GWL_STYLE);
+                if (IsZoomed(fg) && (style & WS_CAPTION) == WS_CAPTION)
+                {
+                    return false;
+                }
+
+                return true;
             }
             catch
             {
@@ -1709,12 +1760,22 @@ namespace RuWeatherWidget
                 {
                     _winEventProc = new WinEventDelegate(OnWinEvent);
                     _hWinEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+                    if (hTray != IntPtr.Zero)
+                    {
+                        uint trayPid = 0;
+                        GetWindowThreadProcessId(hTray, out trayPid);
+                        if (trayPid != 0)
+                        {
+                            _trayLocProc = new WinEventDelegate(OnWinEvent);
+                            _hTrayLocHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, _trayLocProc, trayPid, 0, WINEVENT_OUTOFCONTEXT);
+                        }
+                    }
                 }
                 catch { }
             };
 
             _posTimer = new DispatcherTimer();
-            _posTimer.Interval = TimeSpan.FromMilliseconds(250);
+            _posTimer.Interval = TimeSpan.FromMilliseconds(100);
             _posTimer.Tick += (s, e) => UpdatePosition();
             _posTimer.Start();
 
@@ -1723,6 +1784,11 @@ namespace RuWeatherWidget
                 {
                     try { UnhookWinEvent(_hWinEventHook); } catch { }
                     _hWinEventHook = IntPtr.Zero;
+                }
+                if (_hTrayLocHook != IntPtr.Zero)
+                {
+                    try { UnhookWinEvent(_hTrayLocHook); } catch { }
+                    _hTrayLocHook = IntPtr.Zero;
                 }
                 StopMenuMouseHook();
                 RestoreTaskbar();
@@ -1794,10 +1860,9 @@ namespace RuWeatherWidget
                         pos.flags |= SWP_SHOWWINDOW;
                         changed = true;
                     }
-                    // Prevent lowering in Z-order by "Show Desktop" (Win+D, corner button)
+                    // Prevent lowering in Z-order by "Show Desktop" (Win+D, corner button) or taskbar focus
                     if (!_isFullscreenHidden && (pos.flags & SWP_NOZORDER) == 0 && pos.hwndInsertAfter != HWND_TOPMOST && pos.hwndInsertAfter != IntPtr.Zero)
                     {
-                        pos.flags |= SWP_NOZORDER;
                         pos.hwndInsertAfter = HWND_TOPMOST;
                         changed = true;
                     }
@@ -1810,9 +1875,10 @@ namespace RuWeatherWidget
             }
             if (msg == WM_WINDOWPOSCHANGED)
             {
-                if (_isFullscreenHidden) return IntPtr.Zero;
+                if (_isFullscreenHidden || _inPosFix) return IntPtr.Zero;
                 try
                 {
+                    _inPosFix = true;
                     IntPtr hTray = FindWindow("Shell_TrayWnd", null);
                     if (IsBehindTray(hwnd, hTray))
                     {
@@ -1828,6 +1894,7 @@ namespace RuWeatherWidget
                     }
                 }
                 catch { }
+                finally { _inPosFix = false; }
             }
             return IntPtr.Zero;
         }
