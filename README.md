@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.4
+# RuWeatherWidget v1.4.5
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.4-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.5-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -44,6 +44,16 @@
 <p align="center">
   <img src="docs/screenshots/start_menu.png" alt="Виджет при открытом меню Пуск" width="850" />
 </p>
+
+---
+
+## 🚀 Что нового в версии 1.4.5
+
+- ⬇️ **Встроенная проверка и установка обновлений прямо из настроек:**
+  - В контекстном меню (правый клик по виджету) добавлен пункт **«Проверить обновления (v1.4.5)...»**.
+  - При появлении новой версии на GitHub виджет показывает её номер и список изменений, а по кнопке **«Скачать и установить»** автоматически загружает актуальный `RuWeatherWidget_Setup.exe` с прогресс-баром и запускает обновление.
+- 🧹 **Ещё более чистая карта осадков:**
+  - С карты убраны лишние элементы интерфейса Яндекса: логотип «Я + зонтик» в левом верхнем углу, кнопка настроек слоёв (ползунки) и кнопка отчёта о погоде (облачко сообщения). Оставлены только нужные элементы: слои осадков, масштаб (`+` / `-`), точная геолокация и таймлайн.
 
 ---
 
