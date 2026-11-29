@@ -2398,6 +2398,7 @@ namespace RuWeatherWidget
         private int _currentPage = 0; // 0 = Forecast, 1 = Radar
         private static double _realGeoLat = 0;
         private static double _realGeoLon = 0;
+        private static double _realGeoAcc = 500;
         private static bool _geoFetchStarted = false;
 
         // Root & Container elements
@@ -2642,6 +2643,7 @@ namespace RuWeatherWidget
             catch { }
 
             BuildUI();
+            EnsureRealLocationAsync();
 
             Deactivated += delegate
             {
@@ -3185,12 +3187,60 @@ namespace RuWeatherWidget
             _pageRadar.Children.Add(btnYandex);
         }
 
+        private void PushRealLocationToWebView()
+        {
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    if (_webView != null && _webView.CoreWebView2 != null && _realGeoLat != 0 && _realGeoLon != 0)
+                    {
+                        string js = string.Format(CultureInfo.InvariantCulture,
+                            "window.__realLat = {0:F6}; window.__realLon = {1:F6}; window.__realAcc = {2:F0};",
+                            _realGeoLat, _realGeoLon, _realGeoAcc);
+                        await _webView.CoreWebView2.ExecuteScriptAsync(js);
+                    }
+                }
+                catch { }
+            }));
+        }
+
         private void EnsureRealLocationAsync()
         {
             if (_geoFetchStarted || (_realGeoLat != 0 && _realGeoLon != 0)) return;
             _geoFetchStarted = true;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
+                // 1. Try Windows Location Service (accurate to street/district via Wi-Fi / sensors)
+                try
+                {
+                    using (var watcher = new System.Device.Location.GeoCoordinateWatcher(System.Device.Location.GeoPositionAccuracy.High))
+                    {
+                        watcher.Start();
+                        for (int i = 0; i < 30; i++)
+                        {
+                            System.Threading.Thread.Sleep(200);
+                            var loc = watcher.Position.Location;
+                            if (loc != null && !loc.IsUnknown && loc.Latitude != 0 && loc.Longitude != 0)
+                            {
+                                _realGeoLat = loc.Latitude;
+                                _realGeoLon = loc.Longitude;
+                                _realGeoAcc = loc.HorizontalAccuracy > 0 ? loc.HorizontalAccuracy : 300;
+                                Program.Log(string.Format(CultureInfo.InvariantCulture, "GeoCoordinateWatcher found: {0:F6}, {1:F6} (acc={2:F0}m)", _realGeoLat, _realGeoLon, _realGeoAcc));
+                                watcher.Stop();
+                                PushRealLocationToWebView();
+                                return;
+                            }
+                        }
+                        watcher.Stop();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Program.Log("GeoCoordinateWatcher err: " + ex.Message);
+                }
+
+                // 2. Fallback to IP geolocation if Windows Location is disabled or unavailable
                 try
                 {
                     ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
@@ -3221,19 +3271,8 @@ namespace RuWeatherWidget
                                     {
                                         _realGeoLat = lat;
                                         _realGeoLon = lon;
-                                        Dispatcher.BeginInvoke(new Action(async () =>
-                                        {
-                                            try
-                                            {
-                                                if (_webView != null && _webView.CoreWebView2 != null)
-                                                {
-                                                    string js = string.Format(CultureInfo.InvariantCulture,
-                                                        "window.__realLat = {0:F6}; window.__realLon = {1:F6};", _realGeoLat, _realGeoLon);
-                                                    await _webView.CoreWebView2.ExecuteScriptAsync(js);
-                                                }
-                                            }
-                                            catch { }
-                                        }));
+                                        _realGeoAcc = 2000;
+                                        PushRealLocationToWebView();
                                         return;
                                     }
                                 }
@@ -3346,6 +3385,7 @@ namespace RuWeatherWidget
     window.__widgetLon = " + _app.Config.Lon.ToString("F4", CultureInfo.InvariantCulture) + @";
     window.__realLat = " + (_realGeoLat != 0 ? _realGeoLat.ToString("F6", CultureInfo.InvariantCulture) : "0") + @";
     window.__realLon = " + (_realGeoLon != 0 ? _realGeoLon.ToString("F6", CultureInfo.InvariantCulture) : "0") + @";
+    window.__realAcc = " + (_realGeoAcc > 0 ? _realGeoAcc.ToString("F0", CultureInfo.InvariantCulture) : "500") + @";
 
     if (navigator.geolocation) {
         var origGet = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
@@ -3356,12 +3396,13 @@ namespace RuWeatherWidget
                 done = true;
                 var lat = (window.__realLat && window.__realLat !== 0) ? window.__realLat : window.__widgetLat;
                 var lon = (window.__realLon && window.__realLon !== 0) ? window.__realLon : window.__widgetLon;
+                var acc = (window.__realAcc && window.__realAcc > 0) ? window.__realAcc : 500;
                 if (success) {
                     success({
                         coords: {
                             latitude: lat,
                             longitude: lon,
-                            accuracy: 500,
+                            accuracy: acc,
                             altitude: null,
                             altitudeAccuracy: null,
                             heading: null,
@@ -3371,7 +3412,11 @@ namespace RuWeatherWidget
                     });
                 }
             }
-            var timer = setTimeout(sendFallback, 1500);
+            if (window.__realLat && window.__realLat !== 0) {
+                setTimeout(sendFallback, 40);
+                return;
+            }
+            var timer = setTimeout(sendFallback, 2500);
             try {
                 origGet(
                     function(pos) {
@@ -3384,7 +3429,7 @@ namespace RuWeatherWidget
                         clearTimeout(timer);
                         sendFallback();
                     },
-                    { enableHighAccuracy: false, timeout: 1400, maximumAge: 60000 }
+                    { enableHighAccuracy: false, timeout: 2400, maximumAge: 60000 }
                 );
             } catch (e) {
                 clearTimeout(timer);
