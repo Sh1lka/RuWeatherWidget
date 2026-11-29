@@ -3388,54 +3388,29 @@ namespace RuWeatherWidget
     window.__realAcc = " + (_realGeoAcc > 0 ? _realGeoAcc.ToString("F0", CultureInfo.InvariantCulture) : "500") + @";
 
     if (navigator.geolocation) {
-        window.__geoClickTime = 0;
-        document.addEventListener('click', function(ev) {
-            var t = ev.target;
-            while (t && t !== document) {
-                if (t.className && typeof t.className === 'string' && t.className.indexOf('GeoController_geo') >= 0) {
-                    window.__geoClickTime = Date.now();
-                    break;
-                }
-                t = t.parentNode;
-            }
-        }, true);
-
         var origGet = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
         function resolveGeo(success, error, options) {
             var done = false;
-            function deliver(pos) {
+            function sendFallback() {
                 if (done) return;
                 done = true;
-                if (success) success(pos);
-                if (Date.now() - (window.__geoClickTime || 0) < 8000 && pos && pos.coords) {
-                    setTimeout(function() {
-                        try {
-                            var lat = pos.coords.latitude.toFixed(4);
-                            var lon = pos.coords.longitude.toFixed(4);
-                            var params = new URLSearchParams(window.location.search);
-                            var z = params.get('z') || '9';
-                            var nextUrl = 'https://yandex.ru/pogoda/ru/maps/nowcast?lat=' + lat + '&lon=' + lon + '&ll=' + lon + '_' + lat + '&z=' + z;
-                            window.location.replace(nextUrl);
-                        } catch (e) {}
-                    }, 120);
-                }
-            }
-            function sendFallback() {
                 var lat = (window.__realLat && window.__realLat !== 0) ? window.__realLat : window.__widgetLat;
                 var lon = (window.__realLon && window.__realLon !== 0) ? window.__realLon : window.__widgetLon;
                 var acc = (window.__realAcc && window.__realAcc > 0) ? window.__realAcc : 500;
-                deliver({
-                    coords: {
-                        latitude: lat,
-                        longitude: lon,
-                        accuracy: acc,
-                        altitude: null,
-                        altitudeAccuracy: null,
-                        heading: null,
-                        speed: null
-                    },
-                    timestamp: Date.now()
-                });
+                if (success) {
+                    success({
+                        coords: {
+                            latitude: lat,
+                            longitude: lon,
+                            accuracy: acc,
+                            altitude: null,
+                            altitudeAccuracy: null,
+                            heading: null,
+                            speed: null
+                        },
+                        timestamp: Date.now()
+                    });
+                }
             }
             if (window.__realLat && window.__realLat !== 0) {
                 setTimeout(sendFallback, 40);
@@ -3445,8 +3420,10 @@ namespace RuWeatherWidget
             try {
                 origGet(
                     function(pos) {
+                        if (done) return;
+                        done = true;
                         clearTimeout(timer);
-                        deliver(pos);
+                        if (success) success(pos);
                     },
                     function() {
                         clearTimeout(timer);
