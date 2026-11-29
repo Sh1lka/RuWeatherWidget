@@ -2396,6 +2396,9 @@ namespace RuWeatherWidget
     {
         private Program _app;
         private int _currentPage = 0; // 0 = Forecast, 1 = Radar
+        private static double _realGeoLat = 0;
+        private static double _realGeoLon = 0;
+        private static bool _geoFetchStarted = false;
 
         // Root & Container elements
         private Border _mainBorder;
@@ -3182,9 +3185,71 @@ namespace RuWeatherWidget
             _pageRadar.Children.Add(btnYandex);
         }
 
+        private void EnsureRealLocationAsync()
+        {
+            if (_geoFetchStarted || (_realGeoLat != 0 && _realGeoLon != 0)) return;
+            _geoFetchStarted = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                    string[] urls = new string[]
+                    {
+                        "https://ipwho.is/?fields=success,latitude,longitude",
+                        "https://ipapi.co/json/"
+                    };
+                    foreach (string u in urls)
+                    {
+                        try
+                        {
+                            var req = (HttpWebRequest)WebRequest.Create(u);
+                            req.Timeout = 4000;
+                            req.UserAgent = "RuWeatherWidget/1.4";
+                            using (var resp = (HttpWebResponse)req.GetResponse())
+                            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                            {
+                                string json = sr.ReadToEnd();
+                                var mLat = System.Text.RegularExpressions.Regex.Match(json, "\"latitude\"\\s*:\\s*([0-9\\.\\-]+)");
+                                var mLon = System.Text.RegularExpressions.Regex.Match(json, "\"longitude\"\\s*:\\s*([0-9\\.\\-]+)");
+                                if (mLat.Success && mLon.Success)
+                                {
+                                    double lat, lon;
+                                    if (double.TryParse(mLat.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out lat) &&
+                                        double.TryParse(mLon.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out lon) &&
+                                        lat != 0 && lon != 0)
+                                    {
+                                        _realGeoLat = lat;
+                                        _realGeoLon = lon;
+                                        Dispatcher.BeginInvoke(new Action(async () =>
+                                        {
+                                            try
+                                            {
+                                                if (_webView != null && _webView.CoreWebView2 != null)
+                                                {
+                                                    string js = string.Format(CultureInfo.InvariantCulture,
+                                                        "window.__realLat = {0:F6}; window.__realLon = {1:F6};", _realGeoLat, _realGeoLon);
+                                                    await _webView.CoreWebView2.ExecuteScriptAsync(js);
+                                                }
+                                            }
+                                            catch { }
+                                        }));
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            });
+        }
+
         public void LoadRadarMap()
         {
             if (!IsVisible) return;
+            EnsureRealLocationAsync();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(async () =>
             {
@@ -3274,11 +3339,64 @@ namespace RuWeatherWidget
                             args.Handled = true;
                         };
 
-                        // Anti-ad CSS injection (pure CSS, no DOM deletion so React never crashes)
+                        // Anti-ad CSS injection & hybrid geolocation polyfill
                         string adBlockScript = @"
 (function() {
     window.__widgetLat = " + _app.Config.Lat.ToString("F4", CultureInfo.InvariantCulture) + @";
     window.__widgetLon = " + _app.Config.Lon.ToString("F4", CultureInfo.InvariantCulture) + @";
+    window.__realLat = " + (_realGeoLat != 0 ? _realGeoLat.ToString("F6", CultureInfo.InvariantCulture) : "0") + @";
+    window.__realLon = " + (_realGeoLon != 0 ? _realGeoLon.ToString("F6", CultureInfo.InvariantCulture) : "0") + @";
+
+    if (navigator.geolocation) {
+        var origGet = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
+        function resolveGeo(success, error, options) {
+            var done = false;
+            function sendFallback() {
+                if (done) return;
+                done = true;
+                var lat = (window.__realLat && window.__realLat !== 0) ? window.__realLat : window.__widgetLat;
+                var lon = (window.__realLon && window.__realLon !== 0) ? window.__realLon : window.__widgetLon;
+                if (success) {
+                    success({
+                        coords: {
+                            latitude: lat,
+                            longitude: lon,
+                            accuracy: 500,
+                            altitude: null,
+                            altitudeAccuracy: null,
+                            heading: null,
+                            speed: null
+                        },
+                        timestamp: Date.now()
+                    });
+                }
+            }
+            var timer = setTimeout(sendFallback, 1500);
+            try {
+                origGet(
+                    function(pos) {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        if (success) success(pos);
+                    },
+                    function() {
+                        clearTimeout(timer);
+                        sendFallback();
+                    },
+                    { enableHighAccuracy: false, timeout: 1400, maximumAge: 60000 }
+                );
+            } catch (e) {
+                clearTimeout(timer);
+                sendFallback();
+            }
+        }
+        navigator.geolocation.getCurrentPosition = resolveGeo;
+        navigator.geolocation.watchPosition = function(success, error, options) {
+            resolveGeo(success, error, options);
+            return Math.floor(Math.random() * 10000) + 1;
+        };
+    }
 
     var css = '[class*=""serviceLogo""],[class*=""AppLogo""],[class*=""rootLogo""],[class*=""service-logo""],a[href*=""/pogoda/ru?""],a[href*=""/pogoda?""],a[href*=""ya.ru""] { pointer-events: none !important; cursor: default !important; user-select: none !important; } ' +
               '[class*=""AppMapsAdvert""],[class*=""AdvertTop""],[class*=""AppMapsAdvertTop""],[class*=""advert""],[class*=""Advert""],[class*=""Banner""],[class*=""banner""],[class*=""yandex_rtb""],[id*=""yandex_rtb""],[class*=""yap-R-""],[class*=""yap-layout""],iframe[src*=""an.yandex.ru""],iframe[src*=""yabs.yandex.ru""],[class*=""Poll""],[class*=""poll""],[class*=""Feedback""],[class*=""feedback""],[class*=""Rating""],[class*=""rating""],[class*=""Nps""],[class*=""nps""],[class*=""speechBubble""],[class*=""toast""],[class*=""Toast""] { display: none !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; padding: 0 !important; margin: 0 !important; opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; }';
@@ -3302,9 +3420,19 @@ namespace RuWeatherWidget
 })();";
                         await wv.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(adBlockScript);
 
-                        wv.NavigationCompleted += (s, e) =>
+                        wv.NavigationCompleted += async (s, e) =>
                         {
                             if (_lblMapLoading != null) _lblMapLoading.Visibility = Visibility.Collapsed;
+                            try
+                            {
+                                if (_realGeoLat != 0 && _realGeoLon != 0 && _webView != null && _webView.CoreWebView2 != null)
+                                {
+                                    string js = string.Format(CultureInfo.InvariantCulture,
+                                        "window.__realLat = {0:F6}; window.__realLon = {1:F6};", _realGeoLat, _realGeoLon);
+                                    await _webView.CoreWebView2.ExecuteScriptAsync(js);
+                                }
+                            }
+                            catch { }
                         };
                     }
 
