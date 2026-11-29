@@ -203,6 +203,8 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
+        public const string AppVersion = "1.4.5";
+
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
         [DllImport("user32.dll")]
@@ -2162,6 +2164,15 @@ namespace RuWeatherWidget
                 catch { }
             };
             menu.Items.Add(mTaskbarSettings);
+
+            var mCheckUpdates = new MenuItem();
+            mCheckUpdates.Header = "⬇️  Проверить обновления (v" + Program.AppVersion + ")...";
+            mCheckUpdates.Click += delegate
+            {
+                var dlg = new UpdateDialog();
+                dlg.ShowDialog();
+            };
+            menu.Items.Add(mCheckUpdates);
 
             menu.Items.Add(new Separator());
 
@@ -4282,6 +4293,253 @@ namespace RuWeatherWidget
                 line.StrokeStartLineCap = PenLineCap.Round;
                 line.StrokeEndLineCap = PenLineCap.Round;
                 c.Children.Add(line);
+            }
+        }
+    }
+
+    public class UpdateDialog : Window
+    {
+        private TextBlock _txtStatus;
+        private TextBox _txtNotes;
+        private ProgressBar _progress;
+        private Button _btnAction;
+        private Button _btnClose;
+        private string _downloadUrl = "";
+        private string _latestVer = "";
+
+        public UpdateDialog()
+        {
+            Title = "Проверка обновлений";
+            Width = 420;
+            Height = 320;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = true;
+
+            bool isLight = ThemeManager.IsAppLight();
+            Background = new SolidColorBrush(isLight ? Color.FromRgb(243, 243, 243) : Color.FromRgb(32, 32, 32));
+            Foreground = new SolidColorBrush(isLight ? Color.FromRgb(24, 24, 24) : Colors.White);
+
+            var root = new Grid { Margin = new Thickness(18) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Status
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Notes
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Progress
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Buttons
+
+            var lblTitle = new TextBlock
+            {
+                Text = "🔄  Обновление RuWeatherWidget",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            Grid.SetRow(lblTitle, 0);
+            root.Children.Add(lblTitle);
+
+            _txtStatus = new TextBlock
+            {
+                Text = "Текущая версия: v" + Program.AppVersion + " — поиск обновлений на GitHub...",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(isLight ? Color.FromRgb(80, 80, 80) : Color.FromRgb(190, 190, 190)),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            Grid.SetRow(_txtStatus, 1);
+            root.Children.Add(_txtStatus);
+
+            _txtNotes = new TextBox
+            {
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontSize = 11.5,
+                Padding = new Thickness(8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Background = new SolidColorBrush(isLight ? Colors.White : Color.FromRgb(43, 43, 43)),
+                Foreground = new SolidColorBrush(isLight ? Color.FromRgb(24, 24, 24) : Color.FromRgb(230, 230, 230)),
+                BorderBrush = new SolidColorBrush(isLight ? Color.FromRgb(210, 210, 210) : Color.FromRgb(65, 65, 65)),
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetRow(_txtNotes, 2);
+            root.Children.Add(_txtNotes);
+
+            _progress = new ProgressBar
+            {
+                Height = 8,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Margin = new Thickness(0, 0, 0, 12),
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetRow(_progress, 3);
+            root.Children.Add(_progress);
+
+            var btnPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+
+            _btnAction = new Button
+            {
+                Content = "Скачать и установить",
+                Padding = new Thickness(14, 7, 14, 7),
+                Margin = new Thickness(0, 0, 8, 0),
+                FontWeight = FontWeights.SemiBold,
+                Background = new SolidColorBrush(Color.FromRgb(0, 120, 215)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            _btnAction.Click += delegate { StartDownloadAndInstall(); };
+            btnPanel.Children.Add(_btnAction);
+
+            _btnClose = new Button
+            {
+                Content = "Закрыть",
+                Padding = new Thickness(14, 7, 14, 7),
+                Cursor = Cursors.Hand
+            };
+            _btnClose.Click += delegate { Close(); };
+            btnPanel.Children.Add(_btnClose);
+
+            Grid.SetRow(btnPanel, 4);
+            root.Children.Add(btnPanel);
+
+            Content = root;
+            Loaded += delegate { CheckAsync(); };
+        }
+
+        private void CheckAsync()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/Sh1lka/RuWeatherWidget/releases/latest");
+                    req.UserAgent = "RuWeatherWidget/" + Program.AppVersion;
+                    req.Accept = "application/vnd.github.v3+json";
+                    req.Timeout = 8000;
+
+                    string json;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        json = sr.ReadToEnd();
+                    }
+
+                    var mTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    var mUrl = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]*RuWeatherWidget_Setup\\.exe)\"");
+                    var mBody = Regex.Match(json, "\"body\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+
+                    string tag = mTag.Success ? mTag.Groups[1].Value.TrimStart('v', 'V') : "";
+                    string dlUrl = mUrl.Success ? mUrl.Groups[1].Value : "";
+                    string body = mBody.Success ? Regex.Unescape(mBody.Groups[1].Value) : "";
+
+                    Version curV, remV;
+                    bool hasUpdate = !string.IsNullOrEmpty(tag) &&
+                                     !string.IsNullOrEmpty(dlUrl) &&
+                                     Version.TryParse(Program.AppVersion, out curV) &&
+                                     Version.TryParse(tag, out remV) &&
+                                     remV > curV;
+
+                    Dispatcher.Invoke(new Action(() =>
+                    {
+                        if (hasUpdate)
+                        {
+                            _latestVer = tag;
+                            _downloadUrl = dlUrl;
+                            _txtStatus.Text = "Доступна новая версия: v" + tag + " (установлена: v" + Program.AppVersion + ")";
+                            _txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(76, 194, 255));
+                            _txtNotes.Text = string.IsNullOrWhiteSpace(body) ? "Улучшения стабильности и исправления." : body.Trim();
+                            _txtNotes.Visibility = Visibility.Visible;
+                            _btnAction.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            _txtStatus.Text = "✅ У вас установлена последняя версия (v" + Program.AppVersion + ").";
+                        }
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.Invoke(new Action(() =>
+                    {
+                        _txtStatus.Text = "Ошибка проверки обновлений: " + ex.Message;
+                    }));
+                }
+            });
+        }
+
+        private void StartDownloadAndInstall()
+        {
+            if (string.IsNullOrEmpty(_downloadUrl)) return;
+            _btnAction.IsEnabled = false;
+            _btnClose.IsEnabled = false;
+            _progress.Value = 0;
+            _progress.Visibility = Visibility.Visible;
+            _txtStatus.Text = "Скачивание установщика v" + _latestVer + "...";
+
+            string tempExe = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "RuWeatherWidget_Setup_Update.exe");
+            try { if (File.Exists(tempExe)) File.Delete(tempExe); } catch { }
+
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                var wc = new WebClient();
+                wc.Headers.Add("User-Agent", "RuWeatherWidget/" + Program.AppVersion);
+                wc.DownloadProgressChanged += (s, e) =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _progress.Value = e.ProgressPercentage;
+                        _txtStatus.Text = string.Format("Скачивание v{0}: {1}% ({2} КБ / {3} КБ)",
+                            _latestVer, e.ProgressPercentage, e.BytesReceived / 1024, e.TotalBytesToReceive / 1024);
+                    }));
+                };
+                wc.DownloadFileCompleted += (s, e) =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (e.Error != null)
+                        {
+                            _txtStatus.Text = "Ошибка скачивания: " + e.Error.Message;
+                            _btnAction.IsEnabled = true;
+                            _btnClose.IsEnabled = true;
+                            return;
+                        }
+                        try
+                        {
+                            if (!File.Exists(tempExe) || new FileInfo(tempExe).Length < 100000)
+                            {
+                                _txtStatus.Text = "Ошибка: скачанный файл повреждён.";
+                                _btnAction.IsEnabled = true;
+                                _btnClose.IsEnabled = true;
+                                return;
+                            }
+                            _txtStatus.Text = "Запуск установщика...";
+                            Process.Start(new ProcessStartInfo(tempExe) { UseShellExecute = true });
+                            Close();
+                        }
+                        catch (Exception ex)
+                        {
+                            _txtStatus.Text = "Ошибка запуска установщика: " + ex.Message;
+                            _btnAction.IsEnabled = true;
+                            _btnClose.IsEnabled = true;
+                        }
+                    }));
+                };
+                wc.DownloadFileAsync(new Uri(_downloadUrl), tempExe);
+            }
+            catch (Exception ex)
+            {
+                _txtStatus.Text = "Ошибка: " + ex.Message;
+                _btnAction.IsEnabled = true;
+                _btnClose.IsEnabled = true;
             }
         }
     }
