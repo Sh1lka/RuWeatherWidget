@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.2
+# RuWeatherWidget v1.4.3
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.2-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.3-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -44,6 +44,14 @@
 <p align="center">
   <img src="docs/screenshots/start_menu.png" alt="Виджет при открытом меню Пуск" width="850" />
 </p>
+
+---
+
+## 🚀 Что нового в версии 1.4.3
+
+- 📍 **Исправлена кнопка геолокации («самолётик» / «Уточнить») на карте осадков:**
+  - Встроен гибридный провайдер геолокации в WebView2: сначала запрашивается нативная геолокация Windows (если доступна за 1.5с), а при её таймауте/отключении на десктопном ПК мгновенно подставляются реальные координаты пользователя, определённые по IP (`ipwho.is` / `ipapi.co`).
+  - Нажатие на кнопку со стрелкой/самолётиком теперь плавно переносит карту к вашему текущему местоположению, как в обычном браузере.
 
 ---
 
