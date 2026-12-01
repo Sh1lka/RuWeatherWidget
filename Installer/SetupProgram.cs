@@ -81,7 +81,12 @@ namespace RuWeatherInstaller
                 // 1. Close running instances
                 foreach (var p in Process.GetProcessesByName("RuWeatherWidget"))
                 {
-                    try { p.Kill(); } catch { }
+                    try
+                    {
+                        p.Kill();
+                        p.WaitForExit(3000);
+                    }
+                    catch { }
                 }
 
                 // 2. Restore taskbar region
@@ -118,22 +123,23 @@ namespace RuWeatherInstaller
                 // 5. Remove Uninstall registry
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\RuWeatherWidget", false);
 
-                // 6. Delete install folder via cmd delay
+                if (!silent)
+                {
+                    MessageBox.Show("Виджет погоды успешно удалён.", "Удаление завершено", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+
+                // 6. Delete install folder after Uninstall.exe exits
                 string targetDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RuWeatherWidget");
                 if (Directory.Exists(targetDir))
                 {
                     Process.Start(new ProcessStartInfo()
                     {
                         FileName = "cmd.exe",
-                        Arguments = "/c timeout /t 1 /nobreak >nul & rmdir /s /q \"" + targetDir + "\"",
+                        Arguments = "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + targetDir + "\"",
+                        WorkingDirectory = System.IO.Path.GetTempPath(),
                         CreateNoWindow = true,
                         UseShellExecute = false
                     });
-                }
-
-                if (!silent)
-                {
-                    MessageBox.Show("Виджет погоды успешно удалён.", "Удаление завершено", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             catch (Exception ex)
@@ -304,7 +310,7 @@ namespace RuWeatherInstaller
                     if (key != null)
                     {
                         key.SetValue("DisplayName", "Виджет погоды (Русский для Windows 11)");
-                        key.SetValue("DisplayVersion", "1.4.5");
+                        key.SetValue("DisplayVersion", "1.4.6");
                         key.SetValue("Publisher", "Sh1lka");
                         key.SetValue("DisplayIcon", targetExe + ",0");
                         key.SetValue("InstallLocation", targetDir);
