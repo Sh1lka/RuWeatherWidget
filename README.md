@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.5
+# RuWeatherWidget v1.4.6
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.5-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.6-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -44,6 +44,17 @@
 <p align="center">
   <img src="docs/screenshots/start_menu.png" alt="Виджет при открытом меню Пуск" width="850" />
 </p>
+
+---
+
+## 🚀 Что нового в версии 1.4.6
+
+- 🌙 **Корректное обновление погоды после выхода из сна:**
+  - Исправлена ошибка, из-за которой при пробуждении ПК виджет на панели задач застревал с надписью «Сеть...».
+  - При наличии ранее загруженных данных виджет сохраняет актуальную погоду на экране, отслеживает события пробуждения (`PowerModes.Resume`) и восстановления сети (`NetworkAvailabilityChanged`), а также автоматически повторяет попытку обновления с нарастающей паузой.
+- 🧹 **Чистое удаление без окна «Помощник по совместимости»:**
+  - В установщик и деинсталлятор добавлен манифест совместимости Windows 10/11 (`app.manifest`), устраняющий ложное предупреждение «Возможно, эта программа неправильно удалена».
+  - Исправлен порядок удаления папки установки после закрытия `Uninstall.exe` и ожидание завершения процессов виджета.
 
 ---
 
