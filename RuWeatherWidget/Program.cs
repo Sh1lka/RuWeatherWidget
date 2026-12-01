@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -203,7 +204,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.4.5";
+        public const string AppVersion = "1.4.6";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -366,6 +367,11 @@ namespace RuWeatherWidget
         private WeatherData _currentData = new WeatherData();
         private AppConfig _config = new AppConfig();
         private DispatcherTimer _refreshTimer;
+        private DispatcherTimer _retryTimer;
+        private int _retryAttempt = 0;
+        private bool _hasValidWeather = false;
+        private bool _lastFetchFailed = false;
+        private int _isFetching = 0;
         private string _configPath;
         private DateTime _lastToggle = DateTime.MinValue;
 
@@ -396,7 +402,12 @@ namespace RuWeatherWidget
                 _taskbarWindow.Show();
                 Log("_taskbarWindow.Show() done");
 
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+
                 AppDomain.CurrentDomain.ProcessExit += delegate {
+                    try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+                    try { NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged; } catch { }
                     if (_taskbarWindow != null) _taskbarWindow.RestoreTaskbar();
                 };
 
@@ -411,6 +422,54 @@ namespace RuWeatherWidget
             {
                 Log("OnStartup Exception: " + ex);
             }
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                Log("PowerModes.Resume detected, scheduling weather refresh");
+                _retryAttempt = 0;
+                ScheduleRetry(4);
+            }
+        }
+
+        private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
+        {
+            if (e.IsAvailable && _lastFetchFailed)
+            {
+                Log("Network became available, scheduling weather refresh");
+                _retryAttempt = 0;
+                ScheduleRetry(2);
+            }
+        }
+
+        private void ScheduleRetry(int explicitDelaySeconds = -1)
+        {
+            int delaySeconds = explicitDelaySeconds;
+            if (delaySeconds <= 0)
+            {
+                int[] delays = new int[] { 5, 10, 20, 30, 60 };
+                int idx = Math.Min(_retryAttempt, delays.Length - 1);
+                delaySeconds = delays[idx];
+                _retryAttempt++;
+            }
+
+            Dispatcher.BeginInvoke((Action)delegate
+            {
+                if (_retryTimer == null)
+                {
+                    _retryTimer = new DispatcherTimer();
+                    _retryTimer.Tick += (s, args) =>
+                    {
+                        _retryTimer.Stop();
+                        FetchWeatherAsync();
+                    };
+                }
+                _retryTimer.Stop();
+                _retryTimer.Interval = TimeSpan.FromSeconds(delaySeconds);
+                _retryTimer.Start();
+            });
         }
 
         public void LoadConfig()
@@ -567,6 +626,11 @@ namespace RuWeatherWidget
 
         public void FetchWeatherAsync()
         {
+            if (Interlocked.CompareExchange(ref _isFetching, 1, 0) != 0)
+            {
+                return;
+            }
+
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -600,27 +664,45 @@ namespace RuWeatherWidget
                     if (data != null)
                     {
                         _currentData = data;
+                        _hasValidWeather = true;
+                        _lastFetchFailed = false;
+                        _retryAttempt = 0;
                         Dispatcher.Invoke(delegate
                         {
+                            if (_retryTimer != null) _retryTimer.Stop();
                             _taskbarWindow.UpdateWeather(data);
                             if (_flyoutWindow.IsVisible) _flyoutWindow.UpdateData(data);
                         });
                     }
                     else
                     {
+                        _lastFetchFailed = true;
                         Dispatcher.Invoke(delegate
                         {
-                            _taskbarWindow.ShowError("Сеть...");
+                            if (!_hasValidWeather)
+                            {
+                                _taskbarWindow.ShowError("Сеть...");
+                            }
                         });
+                        ScheduleRetry();
                     }
                 }
                 catch (Exception ex)
                 {
                     Log("FetchWeatherAsync error: " + ex.Message);
+                    _lastFetchFailed = true;
                     Dispatcher.Invoke(delegate
                     {
-                        _taskbarWindow.ShowError("Сеть...");
+                        if (!_hasValidWeather)
+                        {
+                            _taskbarWindow.ShowError("Сеть...");
+                        }
                     });
+                    ScheduleRetry();
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isFetching, 0);
                 }
             });
         }
