@@ -41,6 +41,7 @@ namespace RuWeatherWidget
 
         public List<DailyPoint> Daily = new List<DailyPoint>();
         public WeatherAlert Alert = null;
+        public WeatherAlert Threat = null;
     }
 
     public class WeatherAlert
@@ -72,6 +73,7 @@ namespace RuWeatherWidget
         public string WeatherProvider = "Yandex"; // "Yandex", "AccuWeather", "MailRu"
         public string AccuWeatherApiKey = "";
         public bool ShowWeatherAlerts = true;
+        public bool ShowThreatAlerts = true;
         public List<string> RecentCities = new List<string>() { "Санкт-Петербург", "Москва", "Новосибирск" };
     }
 
@@ -520,6 +522,9 @@ namespace RuWeatherWidget
 
                     var mAlerts = Regex.Match(txt, "\"ShowWeatherAlerts\":\\s*(true|false)");
                     if (mAlerts.Success) _config.ShowWeatherAlerts = bool.Parse(mAlerts.Groups[1].Value);
+
+                    var mThreats = Regex.Match(txt, "\"ShowThreatAlerts\":\\s*(true|false)");
+                    if (mThreats.Success) _config.ShowThreatAlerts = bool.Parse(mThreats.Groups[1].Value);
                 }
             }
             catch { }
@@ -530,8 +535,8 @@ namespace RuWeatherWidget
             try
             {
                 string json = string.Format(CultureInfo.InvariantCulture,
-                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"RefreshIntervalMinutes\": {6},\r\n  \"WeatherProvider\": \"{7}\",\r\n  \"AccuWeatherApiKey\": \"{8}\",\r\n  \"ShowWeatherAlerts\": {9}\r\n}}",
-                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false");
+                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"RefreshIntervalMinutes\": {6},\r\n  \"WeatherProvider\": \"{7}\",\r\n  \"AccuWeatherApiKey\": \"{8}\",\r\n  \"ShowWeatherAlerts\": {9},\r\n  \"ShowThreatAlerts\": {10}\r\n}}",
+                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false", _config.ShowThreatAlerts ? "true" : "false");
                 File.WriteAllText(_configPath, json, Encoding.UTF8);
 
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -555,11 +560,18 @@ namespace RuWeatherWidget
         public FlyoutWindow Flyout { get { return _flyoutWindow; } }
         public bool IsContextMenuOpen = false;
         private string _dismissedAlertKey = "";
+        private string _dismissedThreatKey = "";
 
         public static string GetAlertKey(WeatherData d)
         {
             if (d == null || d.Alert == null) return "";
             return (d.City ?? "") + "|" + (d.Alert.Category ?? "") + "|" + (d.Alert.Title ?? "");
+        }
+
+        public static string GetThreatKey(WeatherData d)
+        {
+            if (d == null || d.Threat == null) return "";
+            return (d.City ?? "") + "|" + (d.Threat.Category ?? "") + "|" + (d.Threat.Title ?? "");
         }
 
         public bool ShouldShowAlertOnTaskbar(WeatherData d)
@@ -575,6 +587,14 @@ namespace RuWeatherWidget
             return true;
         }
 
+        public bool ShouldShowThreatOnTaskbar(WeatherData d)
+        {
+            if (!_config.ShowThreatAlerts || d == null || d.Threat == null) return false;
+            string key = GetThreatKey(d);
+            if (!string.IsNullOrEmpty(key) && _dismissedThreatKey == key) return false;
+            return true;
+        }
+
         public void ResetDismissedAlert()
         {
             _dismissedAlertKey = "";
@@ -583,6 +603,11 @@ namespace RuWeatherWidget
                 _lastAlertFirstSeenUtc = DateTime.UtcNow;
                 _currentData.Alert.Subtitle = "Только выпущено";
             }
+        }
+
+        public void ResetDismissedThreat()
+        {
+            _dismissedThreatKey = "";
         }
 
         public void SetWeatherProvider(string provider)
@@ -613,9 +638,10 @@ namespace RuWeatherWidget
                 _flyoutWindow.Activate();
                 _flyoutWindow.Focus();
 
-                if (_currentData != null && _currentData.Alert != null)
+                if (_currentData != null && (_currentData.Alert != null || _currentData.Threat != null))
                 {
-                    _dismissedAlertKey = GetAlertKey(_currentData);
+                    if (_currentData.Alert != null) _dismissedAlertKey = GetAlertKey(_currentData);
+                    if (_currentData.Threat != null) _dismissedThreatKey = GetThreatKey(_currentData);
                     if (_taskbarWindow != null) _taskbarWindow.UpdateWeather(_currentData);
                 }
             }
@@ -714,6 +740,7 @@ namespace RuWeatherWidget
                     if (data != null)
                     {
                         try { DetectWeatherAlert(data); } catch (Exception ex) { Log("DetectWeatherAlert err: " + ex.Message); }
+                        try { DetectThreatAlert(data); } catch (Exception ex) { Log("DetectThreatAlert err: " + ex.Message); }
                         _currentData = data;
                         _hasValidWeather = true;
                         _lastFetchFailed = false;
@@ -990,6 +1017,195 @@ namespace RuWeatherWidget
             else
             {
                 _lastAlertKey = "";
+            }
+        }
+
+        private static double HaversineKm(double lat1, double lon1, double lat2, double lon2)
+        {
+            double R = 6371.0;
+            double dLat = (lat2 - lat1) * Math.PI / 180.0;
+            double dLon = (lon2 - lon1) * Math.PI / 180.0;
+            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                       Math.Cos(lat1 * Math.PI / 180.0) * Math.Cos(lat2 * Math.PI / 180.0) *
+                       Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+            return R * 2.0 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1.0 - a));
+        }
+
+        private static readonly Dictionary<string, string[]> CityToRegionHints =
+            new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Санкт-Петербург", new string[] { "Санкт-Петербург", "Ленинградск" } },
+            { "Москва", new string[] { "Москва", "Московск" } },
+            { "Краснодар", new string[] { "Краснодарск" } },
+            { "Сочи", new string[] { "Краснодарск" } },
+            { "Анапа", new string[] { "Краснодарск" } },
+            { "Новороссийск", new string[] { "Краснодарск" } },
+            { "Симферополь", new string[] { "Крым" } },
+            { "Ялта", new string[] { "Крым" } },
+            { "Керчь", new string[] { "Крым" } },
+            { "Феодосия", new string[] { "Крым" } },
+            { "Евпатория", new string[] { "Крым" } },
+            { "Севастополь", new string[] { "Севастополь" } },
+            { "Ростов-на-Дону", new string[] { "Ростовск" } },
+            { "Таганрог", new string[] { "Ростовск" } },
+            { "Казань", new string[] { "Татарстан" } },
+            { "Набережные Челны", new string[] { "Татарстан" } },
+            { "Уфа", new string[] { "Башкортостан" } },
+            { "Екатеринбург", new string[] { "Свердловск" } },
+            { "Нижний Новгород", new string[] { "Нижегородск" } },
+            { "Самара", new string[] { "Самарск" } },
+            { "Тольятти", new string[] { "Самарск" } },
+            { "Донецк", new string[] { "Донецк" } },
+            { "Луганск", new string[] { "Луганск" } },
+            { "Мариуполь", new string[] { "Донецк" } },
+            { "Мелитополь", new string[] { "Запорожск" } },
+            { "Бердянск", new string[] { "Запорожск" } },
+            { "Геническ", new string[] { "Херсонск" } },
+            { "Петрозаводск", new string[] { "Карели" } },
+            { "Сыктывкар", new string[] { "Коми" } },
+            { "Ставрополь", new string[] { "Ставропольск" } },
+            { "Пятигорск", new string[] { "Ставропольск" } },
+            { "Нальчик", new string[] { "Кабардино" } },
+            { "Грозный", new string[] { "Чеченск" } },
+            { "Махачкала", new string[] { "Дагестан" } },
+            { "Владикавказ", new string[] { "Осети" } },
+            { "Саранск", new string[] { "Мордови" } },
+            { "Ижевск", new string[] { "Удмурт" } },
+            { "Чебоксары", new string[] { "Чуваш" } },
+            { "Йошкар-Ола", new string[] { "Марий" } },
+            { "Калининград", new string[] { "Калининградск" } }
+        };
+
+        private static bool IsCityMatchingRegion(string city, double cityLat, double cityLon, string region, double regLat, double regLon)
+        {
+            if (string.IsNullOrEmpty(region)) return false;
+            string regLow = region.ToLower();
+            string cityLow = (city ?? "").Trim().ToLower();
+
+            if (!string.IsNullOrEmpty(cityLow))
+            {
+                if (regLow.Contains(cityLow)) return true;
+                if (cityLow.Length >= 5 && regLow.Contains(cityLow.Substring(0, 5))) return true;
+
+                string[] hints;
+                if (CityToRegionHints.TryGetValue(city.Trim(), out hints))
+                {
+                    foreach (string h in hints)
+                    {
+                        if (regLow.Contains(h.ToLower())) return true;
+                    }
+                }
+            }
+
+            if (cityLat != 0 && cityLon != 0 && regLat != 0 && regLon != 0)
+            {
+                double dist = HaversineKm(cityLat, cityLon, regLat, regLon);
+                if (dist <= 115.0) return true;
+            }
+            return false;
+        }
+
+        private void DetectThreatAlert(WeatherData data)
+        {
+            if (data == null) return;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                var req = (HttpWebRequest)WebRequest.Create("https://radar-russia.ru/api/state");
+                req.Timeout = 4500;
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36";
+                req.Accept = "application/json, text/plain, */*";
+                req.Referer = "https://radar-russia.ru/";
+
+                string json;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    json = sr.ReadToEnd();
+                }
+
+                int actIdx = json.IndexOf("\"active\":[", StringComparison.Ordinal);
+                if (actIdx < 0) return;
+                string activePart = json.Substring(actIdx);
+
+                string[] chunks = activePart.Split(new string[] { "{\"region\":" }, StringSplitOptions.RemoveEmptyEntries);
+                WeatherAlert bestThreat = null;
+                int bestPri = 0;
+
+                for (int i = 1; i < chunks.Length; i++)
+                {
+                    string chunk = "{\"region\":" + chunks[i];
+                    var mReg = Regex.Match(chunk, "\"region\"\\s*:\\s*\"([^\"]+)\"");
+                    if (!mReg.Success) continue;
+                    string region = Regex.Unescape(mReg.Groups[1].Value);
+
+                    var mStatus = Regex.Match(chunk, "\"status\"\\s*:\\s*\"([^\"]+)\"");
+                    string status = mStatus.Success ? mStatus.Groups[1].Value.ToLower() : "";
+                    if (status == "clear" || status == "ok" || status == "safe") continue;
+
+                    var mKind = Regex.Match(chunk, "\"kind\"\\s*:\\s*\"([^\"]+)\"");
+                    string kind = mKind.Success ? mKind.Groups[1].Value.ToLower() : "uav";
+
+                    double regLat = 0, regLon = 0;
+                    var mCoords = Regex.Match(chunk, "\"coordinates\"\\s*:\\s*\\[\\s*([0-9\\.\\-]+)\\s*,\\s*([0-9\\.\\-]+)\\s*\\]");
+                    if (mCoords.Success)
+                    {
+                        double.TryParse(mCoords.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out regLat);
+                        double.TryParse(mCoords.Groups[2].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out regLon);
+                    }
+
+                    if (!IsCityMatchingRegion(data.City, data.Lat, data.Lon, region, regLat, regLon))
+                    {
+                        continue;
+                    }
+
+                    string desc = "";
+                    var mRegText = Regex.Match(chunk, "\"regionText\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    var mDispText = Regex.Match(chunk, "\"displayText\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    if (mRegText.Success && !string.IsNullOrWhiteSpace(mRegText.Groups[1].Value))
+                        desc = Regex.Unescape(mRegText.Groups[1].Value);
+                    else if (mDispText.Success && !string.IsNullOrWhiteSpace(mDispText.Groups[1].Value))
+                        desc = Regex.Unescape(mDispText.Groups[1].Value);
+                    else
+                        desc = region + " — объявлена опасность";
+
+                    desc = Regex.Replace(desc, "\\s+", " ").Trim();
+
+                    string lowerAll = (kind + " " + desc).ToLower();
+                    bool isMissile = kind.Contains("missile") || kind.Contains("ballistic") || kind.Contains("rocket") ||
+                                     lowerAll.Contains("ракет") || lowerAll.Contains("баллист");
+
+                    int pri = isMissile ? 3 : (kind == "pvo" ? 2 : 1);
+                    if (pri > bestPri)
+                    {
+                        bestPri = pri;
+                        string subtitle = "Действует";
+                        var mUpd = Regex.Match(chunk, "\"updatedAt\"\\s*:\\s*\"([^\"]+)\"");
+                        if (mUpd.Success)
+                        {
+                            DateTime dt;
+                            if (DateTime.TryParse(mUpd.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out dt))
+                            {
+                                if ((DateTime.UtcNow - dt).TotalMinutes <= 45.0) subtitle = "Только выпущено";
+                            }
+                        }
+
+                        bestThreat = new WeatherAlert
+                        {
+                            Title = isMissile ? "Ракетная опасность" : (kind == "pvo" ? "Воздушная тревога / ПВО" : "Угроза атаки БПЛА"),
+                            Subtitle = subtitle,
+                            Description = desc,
+                            Category = isMissile ? "missile" : "uav",
+                            Severity = 3
+                        };
+                    }
+                }
+
+                data.Threat = bestThreat;
+            }
+            catch (Exception ex)
+            {
+                Log("DetectThreatAlert error: " + ex.Message);
             }
         }
 
@@ -1665,6 +1881,8 @@ namespace RuWeatherWidget
         private TextBlock _txtTemp;
         private TextBlock _txtCond;
         private DispatcherTimer _posTimer;
+        private DispatcherTimer _alertCycleTimer;
+        private bool _showThreatTurn = false;
         private bool _isHovered = false;
         private bool _currentIsLight = false;
         private WeatherData _lastWeatherData = null;
@@ -2149,6 +2367,20 @@ namespace RuWeatherWidget
             _posTimer.Tick += (s, e) => UpdatePosition();
             _posTimer.Start();
 
+            _alertCycleTimer = new DispatcherTimer();
+            _alertCycleTimer.Interval = TimeSpan.FromSeconds(5);
+            _alertCycleTimer.Tick += (s, e) =>
+            {
+                if (_lastWeatherData != null &&
+                    _app.ShouldShowAlertOnTaskbar(_lastWeatherData) &&
+                    _app.ShouldShowThreatOnTaskbar(_lastWeatherData))
+                {
+                    _showThreatTurn = !_showThreatTurn;
+                    UpdateWeather(_lastWeatherData);
+                }
+            };
+            _alertCycleTimer.Start();
+
             Closed += delegate {
                 if (_hWinEventHook != IntPtr.Zero)
                 {
@@ -2525,6 +2757,26 @@ namespace RuWeatherWidget
             };
             menu.Items.Add(mAlerts);
 
+            var mThreats = new MenuItem();
+            mThreats.Header = "🚨  Угроза БПЛА и баллистики";
+            mThreats.IsCheckable = true;
+            mThreats.IsChecked = _app.Config.ShowThreatAlerts;
+            mThreats.Click += delegate
+            {
+                _app.Config.ShowThreatAlerts = !_app.Config.ShowThreatAlerts;
+                if (_app.Config.ShowThreatAlerts) _app.ResetDismissedThreat();
+                _app.SaveConfig();
+                if (_app.CurrentData != null)
+                {
+                    UpdateWeather(_app.CurrentData);
+                    if (_app.Flyout != null && _app.Flyout.IsVisible)
+                    {
+                        _app.Flyout.UpdateData(_app.CurrentData);
+                    }
+                }
+            };
+            menu.Items.Add(mThreats);
+
             menu.Items.Add(new Separator());
 
             var mDisableNative = new MenuItem();
@@ -2594,14 +2846,25 @@ namespace RuWeatherWidget
             menu.Items.Add(item);
         }
 
+        private WeatherAlert GetActiveTaskbarAlert(WeatherData data)
+        {
+            if (data == null) return null;
+            bool w = _app.ShouldShowAlertOnTaskbar(data);
+            bool t = _app.ShouldShowThreatOnTaskbar(data);
+            if (w && t) return _showThreatTurn ? data.Threat : data.Alert;
+            if (t) return data.Threat;
+            if (w) return data.Alert;
+            return null;
+        }
+
         public void UpdateWeather(WeatherData data)
         {
             _lastWeatherData = data;
-            bool showAlert = _app.ShouldShowAlertOnTaskbar(data);
-            if (showAlert)
+            WeatherAlert activeAlert = GetActiveTaskbarAlert(data);
+            if (activeAlert != null)
             {
-                _txtTemp.Text = data.Alert.Title;
-                _txtCond.Text = data.Alert.Subtitle;
+                _txtTemp.Text = activeAlert.Title;
+                _txtCond.Text = activeAlert.Subtitle;
             }
             else if (data != null)
             {
@@ -2640,12 +2903,12 @@ namespace RuWeatherWidget
                 _txtCond.Foreground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
             }
 
-            bool showAlert = _app.ShouldShowAlertOnTaskbar(_lastWeatherData);
+            WeatherAlert activeAlert = GetActiveTaskbarAlert(_lastWeatherData);
             if (_iconCanvas != null)
             {
-                if (showAlert)
+                if (activeAlert != null)
                 {
-                    WeatherIcons.DrawAlertIcon(_iconCanvas, _lastWeatherData.Alert.Category, _lastWeatherData.Alert.Severity, 24);
+                    WeatherIcons.DrawAlertIcon(_iconCanvas, activeAlert.Category, activeAlert.Severity, 24);
                 }
                 else
                 {
@@ -2654,7 +2917,7 @@ namespace RuWeatherWidget
                 }
             }
 
-            if (showAlert)
+            if (activeAlert != null)
             {
                 var tipBorder = new Border();
                 tipBorder.Background = new SolidColorBrush(isLight ? Color.FromRgb(242, 242, 242) : Color.FromRgb(44, 44, 44));
@@ -2665,16 +2928,16 @@ namespace RuWeatherWidget
 
                 var tipStack = new StackPanel();
                 var tipMain = new TextBlock();
-                tipMain.Text = _lastWeatherData.Alert.Title + "  " + _lastWeatherData.Alert.Subtitle;
+                tipMain.Text = activeAlert.Title + "  " + activeAlert.Subtitle;
                 tipMain.FontSize = 12;
                 tipMain.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
                 tipMain.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White;
                 tipStack.Children.Add(tipMain);
 
-                if (!string.IsNullOrEmpty(_lastWeatherData.Alert.Description))
+                if (!string.IsNullOrEmpty(activeAlert.Description))
                 {
                     var tipSub = new TextBlock();
-                    tipSub.Text = _lastWeatherData.Alert.Description + "  •  Сейчас: " + _lastWeatherData.Temp;
+                    tipSub.Text = activeAlert.Description + "  •  Сейчас: " + _lastWeatherData.Temp;
                     tipSub.FontSize = 10.5;
                     tipSub.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
                     tipSub.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(95, 95, 95)) : new SolidColorBrush(Color.FromRgb(185, 185, 185));
@@ -2887,6 +3150,10 @@ namespace RuWeatherWidget
         private Canvas _alertIcon;
         private TextBlock _txtAlertTitle;
         private TextBlock _txtAlertDesc;
+        private Border _threatBanner;
+        private Canvas _threatIcon;
+        private TextBlock _txtThreatTitle;
+        private TextBlock _txtThreatDesc;
         private Canvas _heroIcon;
         private TextBlock _txtHeroTemp;
         private TextBlock _txtHeroCond;
@@ -3490,6 +3757,44 @@ namespace RuWeatherWidget
             alertGrid.Children.Add(alertTextStack);
 
             _alertBanner.Child = alertGrid;
+
+            _threatBanner = new Border();
+            _threatBanner.CornerRadius = new CornerRadius(6);
+            _threatBanner.Padding = new Thickness(9, 6, 9, 6);
+            _threatBanner.Margin = new Thickness(0, 6, 0, 0);
+            _threatBanner.BorderThickness = new Thickness(1);
+            _threatBanner.Visibility = Visibility.Collapsed;
+
+            var threatGrid = new Grid();
+            threatGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            threatGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _threatIcon = new Canvas { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            Grid.SetColumn(_threatIcon, 0);
+            threatGrid.Children.Add(_threatIcon);
+
+            var threatTextStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _txtThreatTitle = new TextBlock
+            {
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _txtThreatDesc = new TextBlock
+            {
+                FontSize = 10.5,
+                FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 1, 0, 0)
+            };
+            threatTextStack.Children.Add(_txtThreatTitle);
+            threatTextStack.Children.Add(_txtThreatDesc);
+            Grid.SetColumn(threatTextStack, 1);
+            threatGrid.Children.Add(threatTextStack);
+
+            _threatBanner.Child = threatGrid;
+            cityStack.Children.Add(_threatBanner);
             cityStack.Children.Add(_alertBanner);
 
             Grid.SetRow(cityStack, 0);
@@ -4157,9 +4462,33 @@ namespace RuWeatherWidget
             bool isLight = ThemeManager.IsAppLight();
             WeatherIcons.DrawIcon(_heroIcon, d.IconType, 52, isLight);
 
+            bool showWeatherAlert = _app.Config.ShowWeatherAlerts && d.Alert != null;
+            bool showThreatAlert = _app.Config.ShowThreatAlerts && d.Threat != null;
+
+            if (_threatBanner != null)
+            {
+                if (showThreatAlert)
+                {
+                    Color accent = Color.FromRgb(232, 17, 35);
+                    _threatBanner.Background = new SolidColorBrush(Color.FromArgb((byte)(isLight ? 35 : 48), accent.R, accent.G, accent.B));
+                    _threatBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(160, accent.R, accent.G, accent.B));
+                    WeatherIcons.DrawAlertIcon(_threatIcon, d.Threat.Category, d.Threat.Severity, 20);
+                    _txtThreatTitle.Text = d.Threat.Title + (string.IsNullOrEmpty(d.Threat.Subtitle) ? "" : "  •  " + d.Threat.Subtitle);
+                    _txtThreatTitle.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White;
+                    _txtThreatDesc.Text = d.Threat.Description;
+                    _txtThreatDesc.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(70, 70, 70)) : new SolidColorBrush(Color.FromRgb(225, 225, 225));
+                    _txtThreatDesc.Visibility = string.IsNullOrEmpty(d.Threat.Description) ? Visibility.Collapsed : Visibility.Visible;
+                    _threatBanner.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _threatBanner.Visibility = Visibility.Collapsed;
+                }
+            }
+
             if (_alertBanner != null)
             {
-                if (_app.Config.ShowWeatherAlerts && d.Alert != null)
+                if (showWeatherAlert)
                 {
                     Color accent = d.Alert.Severity >= 3 ? Color.FromRgb(232, 17, 35)
                                  : (d.Alert.Severity == 2 ? Color.FromRgb(255, 140, 0) : Color.FromRgb(255, 200, 0));
@@ -4177,6 +4506,12 @@ namespace RuWeatherWidget
                 {
                     _alertBanner.Visibility = Visibility.Collapsed;
                 }
+            }
+
+            double targetH = (showWeatherAlert && showThreatAlert) ? 590 : 530;
+            if (Math.Abs(Height - targetH) > 1)
+            {
+                Height = targetH;
             }
 
             _dailyPanel.Children.Clear();
@@ -4919,6 +5254,49 @@ namespace RuWeatherWidget
                     ln.StrokeEndLineCap = PenLineCap.Round;
                     canvas.Children.Add(ln);
                 }
+            }
+            else if (category == "uav")
+            {
+                // Quadcopter / UAV silhouette inside triangle
+                double cx = 12.0 * s, cy = 14.6 * s;
+                var arm1 = new System.Windows.Shapes.Line { X1 = 8.4 * s, Y1 = 11.4 * s, X2 = 15.6 * s, Y2 = 17.8 * s, Stroke = fg, StrokeThickness = 1.5 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var arm2 = new System.Windows.Shapes.Line { X1 = 15.6 * s, Y1 = 11.4 * s, X2 = 8.4 * s, Y2 = 17.8 * s, Stroke = fg, StrokeThickness = 1.5 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(arm1);
+                canvas.Children.Add(arm2);
+
+                var body = new Ellipse { Width = 4.2 * s, Height = 4.2 * s, Fill = fg };
+                Canvas.SetLeft(body, cx - 2.1 * s);
+                Canvas.SetTop(body, cy - 2.1 * s);
+                canvas.Children.Add(body);
+
+                double[,] rotors = new double[,] { { 8.4, 11.4 }, { 15.6, 11.4 }, { 8.4, 17.8 }, { 15.6, 17.8 } };
+                for (int r = 0; r < 4; r++)
+                {
+                    var rotor = new Ellipse { Width = 3.0 * s, Height = 3.0 * s, Stroke = fg, StrokeThickness = 1.15 * s };
+                    Canvas.SetLeft(rotor, rotors[r, 0] * s - 1.5 * s);
+                    Canvas.SetTop(rotor, rotors[r, 1] * s - 1.5 * s);
+                    canvas.Children.Add(rotor);
+                }
+            }
+            else if (category == "missile")
+            {
+                // Ballistic / Rocket silhouette angled down-left/up-right
+                var rocket = new System.Windows.Shapes.Polygon();
+                rocket.Points = new PointCollection()
+                {
+                    new Point(15.8 * s, 10.6 * s), // nose tip
+                    new Point(15.2 * s, 13.6 * s),
+                    new Point(12.2 * s, 16.6 * s),
+                    new Point(12.5 * s, 18.4 * s), // bottom fin
+                    new Point(10.8 * s, 17.4 * s),
+                    new Point(9.4 * s, 18.0 * s),  // tail exhaust
+                    new Point(10.0 * s, 16.6 * s),
+                    new Point(9.0 * s, 14.9 * s),  // top fin
+                    new Point(10.8 * s, 15.2 * s),
+                    new Point(13.8 * s, 12.2 * s)
+                };
+                rocket.Fill = fg;
+                canvas.Children.Add(rocket);
             }
             else if (category == "rain")
             {
