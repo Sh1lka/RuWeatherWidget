@@ -554,6 +554,36 @@ namespace RuWeatherWidget
         public TaskbarWidgetWindow TaskbarWindow { get { return _taskbarWindow; } }
         public FlyoutWindow Flyout { get { return _flyoutWindow; } }
         public bool IsContextMenuOpen = false;
+        private string _dismissedAlertKey = "";
+
+        public static string GetAlertKey(WeatherData d)
+        {
+            if (d == null || d.Alert == null) return "";
+            return (d.City ?? "") + "|" + (d.Alert.Category ?? "") + "|" + (d.Alert.Title ?? "");
+        }
+
+        public bool ShouldShowAlertOnTaskbar(WeatherData d)
+        {
+            if (!_config.ShowWeatherAlerts || d == null || d.Alert == null) return false;
+            string key = GetAlertKey(d);
+            if (!string.IsNullOrEmpty(key) && _dismissedAlertKey == key) return false;
+            if (d.Alert.Severity <= 1 && _lastAlertFirstSeenUtc != DateTime.MinValue &&
+                (DateTime.UtcNow - _lastAlertFirstSeenUtc).TotalMinutes > 90.0)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        public void ResetDismissedAlert()
+        {
+            _dismissedAlertKey = "";
+            if (_currentData != null && _currentData.Alert != null)
+            {
+                _lastAlertFirstSeenUtc = DateTime.UtcNow;
+                _currentData.Alert.Subtitle = "Только выпущено";
+            }
+        }
 
         public void SetWeatherProvider(string provider)
         {
@@ -582,6 +612,12 @@ namespace RuWeatherWidget
                 _flyoutWindow.SetPage(startPage);
                 _flyoutWindow.Activate();
                 _flyoutWindow.Focus();
+
+                if (_currentData != null && _currentData.Alert != null)
+                {
+                    _dismissedAlertKey = GetAlertKey(_currentData);
+                    if (_taskbarWindow != null) _taskbarWindow.UpdateWeather(_currentData);
+                }
             }
         }
 
@@ -2476,6 +2512,7 @@ namespace RuWeatherWidget
             mAlerts.Click += delegate
             {
                 _app.Config.ShowWeatherAlerts = !_app.Config.ShowWeatherAlerts;
+                if (_app.Config.ShowWeatherAlerts) _app.ResetDismissedAlert();
                 _app.SaveConfig();
                 if (_app.CurrentData != null)
                 {
@@ -2560,7 +2597,7 @@ namespace RuWeatherWidget
         public void UpdateWeather(WeatherData data)
         {
             _lastWeatherData = data;
-            bool showAlert = _app.Config.ShowWeatherAlerts && data != null && data.Alert != null;
+            bool showAlert = _app.ShouldShowAlertOnTaskbar(data);
             if (showAlert)
             {
                 _txtTemp.Text = data.Alert.Title;
@@ -2603,7 +2640,7 @@ namespace RuWeatherWidget
                 _txtCond.Foreground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
             }
 
-            bool showAlert = _app.Config.ShowWeatherAlerts && _lastWeatherData != null && _lastWeatherData.Alert != null;
+            bool showAlert = _app.ShouldShowAlertOnTaskbar(_lastWeatherData);
             if (_iconCanvas != null)
             {
                 if (showAlert)
