@@ -40,6 +40,16 @@ namespace RuWeatherWidget
         public string ProviderName = "Яндекс.Погода";
 
         public List<DailyPoint> Daily = new List<DailyPoint>();
+        public WeatherAlert Alert = null;
+    }
+
+    public class WeatherAlert
+    {
+        public string Title = "";
+        public string Subtitle = "";
+        public string Description = "";
+        public string Category = "fog"; // fog, wind, thunder, snow, rain, ice, heat, cold
+        public int Severity = 1;        // 1 = Yellow, 2 = Orange, 3 = Red
     }
 
     public class DailyPoint
@@ -61,6 +71,7 @@ namespace RuWeatherWidget
         public int RefreshIntervalMinutes = 15;
         public string WeatherProvider = "Yandex"; // "Yandex", "AccuWeather", "MailRu"
         public string AccuWeatherApiKey = "";
+        public bool ShowWeatherAlerts = true;
         public List<string> RecentCities = new List<string>() { "Санкт-Петербург", "Москва", "Новосибирск" };
     }
 
@@ -204,7 +215,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.4.6";
+        public const string AppVersion = "1.4.7";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -506,6 +517,9 @@ namespace RuWeatherWidget
 
                     var mAccuKey = Regex.Match(txt, "\"AccuWeatherApiKey\":\\s*\"([^\"]+)\"");
                     if (mAccuKey.Success) _config.AccuWeatherApiKey = mAccuKey.Groups[1].Value;
+
+                    var mAlerts = Regex.Match(txt, "\"ShowWeatherAlerts\":\\s*(true|false)");
+                    if (mAlerts.Success) _config.ShowWeatherAlerts = bool.Parse(mAlerts.Groups[1].Value);
                 }
             }
             catch { }
@@ -516,8 +530,8 @@ namespace RuWeatherWidget
             try
             {
                 string json = string.Format(CultureInfo.InvariantCulture,
-                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"RefreshIntervalMinutes\": {6},\r\n  \"WeatherProvider\": \"{7}\",\r\n  \"AccuWeatherApiKey\": \"{8}\"\r\n}}",
-                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "");
+                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"RefreshIntervalMinutes\": {6},\r\n  \"WeatherProvider\": \"{7}\",\r\n  \"AccuWeatherApiKey\": \"{8}\",\r\n  \"ShowWeatherAlerts\": {9}\r\n}}",
+                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false");
                 File.WriteAllText(_configPath, json, Encoding.UTF8);
 
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -663,6 +677,7 @@ namespace RuWeatherWidget
 
                     if (data != null)
                     {
+                        try { DetectWeatherAlert(data); } catch (Exception ex) { Log("DetectWeatherAlert err: " + ex.Message); }
                         _currentData = data;
                         _hasValidWeather = true;
                         _lastFetchFailed = false;
@@ -705,6 +720,241 @@ namespace RuWeatherWidget
                     Interlocked.Exchange(ref _isFetching, 0);
                 }
             });
+        }
+
+        private string _lastAlertKey = "";
+        private DateTime _lastAlertFirstSeenUtc = DateTime.MinValue;
+
+        private static double[] ParseJsonNumberArray(string block, string fieldName)
+        {
+            var m = Regex.Match(block, "\"" + Regex.Escape(fieldName) + "\"\\s*:\\s*\\[([^\\]]*)\\]");
+            if (!m.Success) return new double[0];
+            string[] parts = m.Groups[1].Value.Split(',');
+            var list = new List<double>();
+            foreach (string p in parts)
+            {
+                double v;
+                if (double.TryParse(p.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out v))
+                    list.Add(v);
+                else
+                    list.Add(double.NaN);
+            }
+            return list.ToArray();
+        }
+
+        private static string[] ParseJsonStringArray(string block, string fieldName)
+        {
+            var m = Regex.Match(block, "\"" + Regex.Escape(fieldName) + "\"\\s*:\\s*\\[([^\\]]*)\\]");
+            if (!m.Success) return new string[0];
+            var list = new List<string>();
+            foreach (Match sm in Regex.Matches(m.Groups[1].Value, "\"([^\"]*)\""))
+            {
+                list.Add(sm.Groups[1].Value);
+            }
+            return list.ToArray();
+        }
+
+        private void DetectWeatherAlert(WeatherData data)
+        {
+            if (data == null) return;
+            WeatherAlert alert = null;
+
+            // 1. Check Open-Meteo forecast for visibility, gusts, extreme temp & hazardous WMO codes
+            if (data.Lat != 0 || data.Lon != 0)
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                    string omUrl = string.Format(CultureInfo.InvariantCulture,
+                        "https://api.open-meteo.com/v1/forecast?latitude={0:F4}&longitude={1:F4}&current=temperature_2m,weather_code,wind_gusts_10m&hourly=weather_code,visibility,wind_gusts_10m,temperature_2m&forecast_days=1&timezone=auto",
+                        data.Lat, data.Lon);
+                    var req = (HttpWebRequest)WebRequest.Create(omUrl);
+                    req.Timeout = 4000;
+                    req.UserAgent = "RuWeatherWidget/" + AppVersion;
+                    string json;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        json = sr.ReadToEnd();
+                    }
+
+                    int curIdxBlock = json.IndexOf("\"current\":{", StringComparison.Ordinal);
+                    int hourlyIdxBlock = json.IndexOf("\"hourly\":{", StringComparison.Ordinal);
+                    if (hourlyIdxBlock >= 0)
+                    {
+                        string curTimePrefix = "";
+                        if (curIdxBlock >= 0)
+                        {
+                            string curSub = json.Substring(curIdxBlock, hourlyIdxBlock - curIdxBlock);
+                            var mt = Regex.Match(curSub, "\"time\"\\s*:\\s*\"([^\"]{13})");
+                            if (mt.Success) curTimePrefix = mt.Groups[1].Value;
+                        }
+
+                        string hourlySub = json.Substring(hourlyIdxBlock);
+                        string[] times = ParseJsonStringArray(hourlySub, "time");
+                        double[] codes = ParseJsonNumberArray(hourlySub, "weather_code");
+                        double[] vis = ParseJsonNumberArray(hourlySub, "visibility");
+                        double[] gusts = ParseJsonNumberArray(hourlySub, "wind_gusts_10m");
+                        double[] temps = ParseJsonNumberArray(hourlySub, "temperature_2m");
+
+                        int startIdx = 0;
+                        if (!string.IsNullOrEmpty(curTimePrefix))
+                        {
+                            for (int i = 0; i < times.Length; i++)
+                            {
+                                if (times[i].StartsWith(curTimePrefix, StringComparison.Ordinal))
+                                {
+                                    startIdx = i;
+                                    break;
+                                }
+                            }
+                        }
+                        int endIdx = Math.Min(times.Length - 1, startIdx + 9);
+
+                        int bestPri = 0;
+                        int firstHitIdx = -1;
+                        double minVis = 99999;
+                        double maxGustKm = 0;
+                        double extremeTemp = 0;
+
+                        // Priority order: Thunder(6) > Ice(5) > Wind(4) > Snow/Rain(3) > Fog(2) > ExtremeTemp(1)
+                        for (int i = startIdx; i <= endIdx; i++)
+                        {
+                            int code = i < codes.Length && !double.IsNaN(codes[i]) ? (int)codes[i] : 0;
+                            double v = i < vis.Length && !double.IsNaN(vis[i]) ? vis[i] : 99999;
+                            double g = i < gusts.Length && !double.IsNaN(gusts[i]) ? gusts[i] : 0;
+                            double t = i < temps.Length && !double.IsNaN(temps[i]) ? temps[i] : 0;
+
+                            if ((code == 95 || code == 96 || code == 99) && bestPri < 6)
+                            {
+                                bestPri = 6;
+                                firstHitIdx = i;
+                                alert = new WeatherAlert
+                                {
+                                    Title = (code == 96 || code == 99) ? "Предупреждение о грозе с градом" : "Предупреждение о грозе",
+                                    Category = "thunder",
+                                    Severity = (code == 96 || code == 99) ? 3 : 2
+                                };
+                            }
+                            else if ((code == 56 || code == 57 || code == 66 || code == 67) && bestPri < 5)
+                            {
+                                bestPri = 5;
+                                firstHitIdx = i;
+                                alert = new WeatherAlert
+                                {
+                                    Title = "Предупреждение о гололёде",
+                                    Category = "ice",
+                                    Severity = 2
+                                };
+                            }
+                            else if (g >= 54.0 && bestPri <= 4) // >= 15 m/s
+                            {
+                                if (bestPri < 4) firstHitIdx = i;
+                                if (g > maxGustKm) maxGustKm = g;
+                                bestPri = 4;
+                                double ms = Math.Round(maxGustKm / 3.6);
+                                alert = new WeatherAlert
+                                {
+                                    Title = maxGustKm >= 72.0 ? "Штормовое предупреждение" : "Предупреждение о сильном ветре",
+                                    Category = "wind",
+                                    Severity = maxGustKm >= 85.0 ? 3 : (maxGustKm >= 72.0 ? 2 : 1),
+                                    Description = string.Format("Ожидаются порывы ветра до {0} м/с", ms)
+                                };
+                            }
+                            else if ((code == 75 || code == 86 || code == 65 || code == 82) && bestPri < 3)
+                            {
+                                bestPri = 3;
+                                firstHitIdx = i;
+                                bool isSnow = (code == 75 || code == 86);
+                                alert = new WeatherAlert
+                                {
+                                    Title = isSnow ? "Предупреждение о сильном снегопаде" : "Предупреждение о сильном дожде",
+                                    Category = isSnow ? "snow" : "rain",
+                                    Severity = 2
+                                };
+                            }
+                            else if ((code == 45 || code == 48 || v < 1000.0) && bestPri <= 2)
+                            {
+                                if (bestPri < 2) firstHitIdx = i;
+                                if (v < minVis) minVis = v;
+                                bestPri = 2;
+                                string visText = minVis < 99999
+                                    ? string.Format("Ожидается снижение видимости до {0} м", (int)(Math.Max(50, Math.Round(minVis / 10.0) * 10)))
+                                    : "Ожидается густой туман и ухудшение видимости";
+                                alert = new WeatherAlert
+                                {
+                                    Title = "Предупреждение о тумане",
+                                    Category = "fog",
+                                    Severity = 1,
+                                    Description = visText
+                                };
+                            }
+                            else if ((t >= 34.0 || t <= -30.0) && bestPri < 1)
+                            {
+                                bestPri = 1;
+                                firstHitIdx = i;
+                                extremeTemp = t;
+                                alert = new WeatherAlert
+                                {
+                                    Title = t >= 34.0 ? "Предупреждение о сильной жаре" : "Предупреждение о сильном морозе",
+                                    Category = t >= 34.0 ? "heat" : "cold",
+                                    Severity = 2,
+                                    Description = string.Format(CultureInfo.InvariantCulture, "Ожидается температура около {0:0}°C", extremeTemp)
+                                };
+                            }
+                        }
+
+                        if (alert != null && firstHitIdx >= 0 && firstHitIdx < times.Length)
+                        {
+                            string startHour = times[firstHitIdx].Length >= 16 ? times[firstHitIdx].Substring(11, 5) : "";
+                            if (string.IsNullOrEmpty(alert.Description))
+                            {
+                                alert.Description = firstHitIdx == startIdx
+                                    ? "Неблагоприятные погодные условия в вашем районе"
+                                    : ("Ожидается с " + startHour + " по местному времени");
+                            }
+                            else if (firstHitIdx > startIdx && !string.IsNullOrEmpty(startHour))
+                            {
+                                alert.Description += " (с " + startHour + ")";
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 2. Fallback: direct condition text inspection (Yandex / MailRu)
+            if (alert == null && !string.IsNullOrEmpty(data.Condition))
+            {
+                string c = data.Condition.ToLower();
+                if (c.Contains("гроз") || c.Contains("град"))
+                    alert = new WeatherAlert { Title = "Предупреждение о грозе", Category = "thunder", Severity = 2, Description = data.Condition };
+                else if (c.Contains("ледян") || c.Contains("гололед") || c.Contains("гололёд"))
+                    alert = new WeatherAlert { Title = "Предупреждение о гололёде", Category = "ice", Severity = 2, Description = data.Condition };
+                else if (c.Contains("метел") || c.Contains("сильный снег"))
+                    alert = new WeatherAlert { Title = "Предупреждение о метели", Category = "snow", Severity = 2, Description = data.Condition };
+                else if (c.Contains("ливень") || c.Contains("сильный дожд"))
+                    alert = new WeatherAlert { Title = "Предупреждение о сильном дожде", Category = "rain", Severity = 2, Description = data.Condition };
+                else if (c.Contains("туман"))
+                    alert = new WeatherAlert { Title = "Предупреждение о тумане", Category = "fog", Severity = 1, Description = "Ограниченная видимость: " + data.Condition };
+            }
+
+            if (alert != null)
+            {
+                string key = (data.City ?? "") + "|" + alert.Category;
+                if (_lastAlertKey != key)
+                {
+                    _lastAlertKey = key;
+                    _lastAlertFirstSeenUtc = DateTime.UtcNow;
+                }
+                double mins = (DateTime.UtcNow - _lastAlertFirstSeenUtc).TotalMinutes;
+                alert.Subtitle = mins <= 45.0 ? "Только выпущено" : "Действует";
+                data.Alert = alert;
+            }
+            else
+            {
+                _lastAlertKey = "";
+            }
         }
 
         private WeatherData FetchWeatherYandex()
@@ -2025,6 +2275,8 @@ namespace RuWeatherWidget
             _txtTemp.FontSize = 12;
             _txtTemp.FontWeight = FontWeights.SemiBold;
             _txtTemp.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+            _txtTemp.TextTrimming = TextTrimming.CharacterEllipsis;
+            _txtTemp.MaxWidth = 122;
             _txtTemp.Cursor = Cursors.Hand;
 
             _txtCond = new TextBlock();
@@ -2032,7 +2284,7 @@ namespace RuWeatherWidget
             _txtCond.FontSize = 10.5;
             _txtCond.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             _txtCond.TextTrimming = TextTrimming.CharacterEllipsis;
-            _txtCond.MaxWidth = 120;
+            _txtCond.MaxWidth = 122;
             _txtCond.Cursor = Cursors.Hand;
 
             textStack.Children.Add(_txtTemp);
@@ -2217,6 +2469,25 @@ namespace RuWeatherWidget
             };
             menu.Items.Add(mAuto);
 
+            var mAlerts = new MenuItem();
+            mAlerts.Header = "⚠️  Предупреждения о погоде";
+            mAlerts.IsCheckable = true;
+            mAlerts.IsChecked = _app.Config.ShowWeatherAlerts;
+            mAlerts.Click += delegate
+            {
+                _app.Config.ShowWeatherAlerts = !_app.Config.ShowWeatherAlerts;
+                _app.SaveConfig();
+                if (_app.CurrentData != null)
+                {
+                    UpdateWeather(_app.CurrentData);
+                    if (_app.Flyout != null && _app.Flyout.IsVisible)
+                    {
+                        _app.Flyout.UpdateData(_app.CurrentData);
+                    }
+                }
+            };
+            menu.Items.Add(mAlerts);
+
             menu.Items.Add(new Separator());
 
             var mDisableNative = new MenuItem();
@@ -2289,8 +2560,17 @@ namespace RuWeatherWidget
         public void UpdateWeather(WeatherData data)
         {
             _lastWeatherData = data;
-            _txtTemp.Text = data.Temp;
-            _txtCond.Text = data.Condition;
+            bool showAlert = _app.Config.ShowWeatherAlerts && data != null && data.Alert != null;
+            if (showAlert)
+            {
+                _txtTemp.Text = data.Alert.Title;
+                _txtCond.Text = data.Alert.Subtitle;
+            }
+            else if (data != null)
+            {
+                _txtTemp.Text = data.Temp;
+                _txtCond.Text = data.Condition;
+            }
             ApplyStyle();
         }
 
@@ -2323,10 +2603,65 @@ namespace RuWeatherWidget
                 _txtCond.Foreground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
             }
 
+            bool showAlert = _app.Config.ShowWeatherAlerts && _lastWeatherData != null && _lastWeatherData.Alert != null;
             if (_iconCanvas != null)
             {
-                string icon = _lastWeatherData != null ? _lastWeatherData.IconType : "partly_cloudy";
-                WeatherIcons.DrawIcon(_iconCanvas, icon, 24, isLight);
+                if (showAlert)
+                {
+                    WeatherIcons.DrawAlertIcon(_iconCanvas, _lastWeatherData.Alert.Category, _lastWeatherData.Alert.Severity, 24);
+                }
+                else
+                {
+                    string icon = _lastWeatherData != null ? _lastWeatherData.IconType : "partly_cloudy";
+                    WeatherIcons.DrawIcon(_iconCanvas, icon, 24, isLight);
+                }
+            }
+
+            if (showAlert)
+            {
+                var tipBorder = new Border();
+                tipBorder.Background = new SolidColorBrush(isLight ? Color.FromRgb(242, 242, 242) : Color.FromRgb(44, 44, 44));
+                tipBorder.BorderBrush = new SolidColorBrush(isLight ? Color.FromRgb(210, 210, 210) : Color.FromRgb(75, 75, 75));
+                tipBorder.BorderThickness = new Thickness(1);
+                tipBorder.CornerRadius = new CornerRadius(6);
+                tipBorder.Padding = new Thickness(10, 6, 10, 6);
+
+                var tipStack = new StackPanel();
+                var tipMain = new TextBlock();
+                tipMain.Text = _lastWeatherData.Alert.Title + "  " + _lastWeatherData.Alert.Subtitle;
+                tipMain.FontSize = 12;
+                tipMain.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                tipMain.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White;
+                tipStack.Children.Add(tipMain);
+
+                if (!string.IsNullOrEmpty(_lastWeatherData.Alert.Description))
+                {
+                    var tipSub = new TextBlock();
+                    tipSub.Text = _lastWeatherData.Alert.Description + "  •  Сейчас: " + _lastWeatherData.Temp;
+                    tipSub.FontSize = 10.5;
+                    tipSub.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                    tipSub.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(95, 95, 95)) : new SolidColorBrush(Color.FromRgb(185, 185, 185));
+                    tipSub.Margin = new Thickness(0, 2, 0, 0);
+                    tipStack.Children.Add(tipSub);
+                }
+                tipBorder.Child = tipStack;
+
+                var tip = new ToolTip();
+                tip.Content = tipBorder;
+                tip.Background = Brushes.Transparent;
+                tip.BorderThickness = new Thickness(0);
+                tip.Padding = new Thickness(0);
+                tip.HasDropShadow = true;
+                tip.PlacementTarget = _hoverBorder;
+                tip.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+                tip.VerticalOffset = -4;
+                ToolTipService.SetInitialShowDelay(_hoverBorder, 200);
+                ToolTipService.SetShowDuration(_hoverBorder, 10000);
+                _hoverBorder.ToolTip = tip;
+            }
+            else
+            {
+                _hoverBorder.ToolTip = null;
             }
         }
 
@@ -2511,6 +2846,10 @@ namespace RuWeatherWidget
         // Page 1 Forecast elements
         private TextBlock _txtCity;
         private TextBlock _txtDate;
+        private Border _alertBanner;
+        private Canvas _alertIcon;
+        private TextBlock _txtAlertTitle;
+        private TextBlock _txtAlertDesc;
         private Canvas _heroIcon;
         private TextBlock _txtHeroTemp;
         private TextBlock _txtHeroCond;
@@ -3077,6 +3416,45 @@ namespace RuWeatherWidget
 
             cityStack.Children.Add(_txtCity);
             cityStack.Children.Add(_txtDate);
+
+            _alertBanner = new Border();
+            _alertBanner.CornerRadius = new CornerRadius(6);
+            _alertBanner.Padding = new Thickness(9, 6, 9, 6);
+            _alertBanner.Margin = new Thickness(0, 6, 0, 0);
+            _alertBanner.BorderThickness = new Thickness(1);
+            _alertBanner.Visibility = Visibility.Collapsed;
+
+            var alertGrid = new Grid();
+            alertGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            alertGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _alertIcon = new Canvas { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            Grid.SetColumn(_alertIcon, 0);
+            alertGrid.Children.Add(_alertIcon);
+
+            var alertTextStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _txtAlertTitle = new TextBlock
+            {
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _txtAlertDesc = new TextBlock
+            {
+                FontSize = 10.5,
+                FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 1, 0, 0)
+            };
+            alertTextStack.Children.Add(_txtAlertTitle);
+            alertTextStack.Children.Add(_txtAlertDesc);
+            Grid.SetColumn(alertTextStack, 1);
+            alertGrid.Children.Add(alertTextStack);
+
+            _alertBanner.Child = alertGrid;
+            cityStack.Children.Add(_alertBanner);
+
             Grid.SetRow(cityStack, 0);
             _pageForecast.Children.Add(cityStack);
 
@@ -3742,6 +4120,28 @@ namespace RuWeatherWidget
             bool isLight = ThemeManager.IsAppLight();
             WeatherIcons.DrawIcon(_heroIcon, d.IconType, 52, isLight);
 
+            if (_alertBanner != null)
+            {
+                if (_app.Config.ShowWeatherAlerts && d.Alert != null)
+                {
+                    Color accent = d.Alert.Severity >= 3 ? Color.FromRgb(232, 17, 35)
+                                 : (d.Alert.Severity == 2 ? Color.FromRgb(255, 140, 0) : Color.FromRgb(255, 200, 0));
+                    _alertBanner.Background = new SolidColorBrush(Color.FromArgb((byte)(isLight ? 35 : 42), accent.R, accent.G, accent.B));
+                    _alertBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(140, accent.R, accent.G, accent.B));
+                    WeatherIcons.DrawAlertIcon(_alertIcon, d.Alert.Category, d.Alert.Severity, 20);
+                    _txtAlertTitle.Text = d.Alert.Title + (string.IsNullOrEmpty(d.Alert.Subtitle) ? "" : "  •  " + d.Alert.Subtitle);
+                    _txtAlertTitle.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White;
+                    _txtAlertDesc.Text = d.Alert.Description;
+                    _txtAlertDesc.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(70, 70, 70)) : new SolidColorBrush(Color.FromRgb(220, 220, 220));
+                    _txtAlertDesc.Visibility = string.IsNullOrEmpty(d.Alert.Description) ? Visibility.Collapsed : Visibility.Visible;
+                    _alertBanner.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _alertBanner.Visibility = Visibility.Collapsed;
+                }
+            }
+
             _dailyPanel.Children.Clear();
             foreach (var dp in d.Daily)
             {
@@ -4375,6 +4775,143 @@ namespace RuWeatherWidget
                 line.StrokeStartLineCap = PenLineCap.Round;
                 line.StrokeEndLineCap = PenLineCap.Round;
                 c.Children.Add(line);
+            }
+        }
+
+        public static void DrawAlertIcon(Canvas canvas, string category, int severity, double size)
+        {
+            canvas.Children.Clear();
+            canvas.Width = size;
+            canvas.Height = size;
+
+            double s = size / 24.0;
+            Color triColor = severity >= 3
+                ? Color.FromRgb(232, 17, 35)
+                : (severity == 2 ? Color.FromRgb(255, 140, 0) : Color.FromRgb(255, 212, 0));
+            var triBrush = new SolidColorBrush(triColor);
+
+            // Rounded warning triangle
+            var tri = new System.Windows.Shapes.Polygon();
+            tri.Points = new PointCollection()
+            {
+                new Point(12.0 * s, 3.3 * s),
+                new Point(21.2 * s, 19.6 * s),
+                new Point(2.8 * s, 19.6 * s)
+            };
+            tri.Fill = triBrush;
+            tri.Stroke = triBrush;
+            tri.StrokeThickness = 3.2 * s;
+            tri.StrokeLineJoin = PenLineJoin.Round;
+            canvas.Children.Add(tri);
+
+            var fg = new SolidColorBrush(severity >= 3 ? Colors.White : Color.FromRgb(40, 32, 10));
+
+            if (category == "fog")
+            {
+                // Cloud puff + fog lines inside triangle (matches Windows 11 fog warning icon)
+                var cloud = new System.Windows.Shapes.Path();
+                var geom = new PathGeometry();
+                var fig = new PathFigure { StartPoint = new Point(8.5 * s, 14.3 * s), IsClosed = true };
+                fig.Segments.Add(new ArcSegment(new Point(10.1 * s, 11.4 * s), new Size(2.2 * s, 2.2 * s), 0, false, SweepDirection.Clockwise, true));
+                fig.Segments.Add(new ArcSegment(new Point(14.5 * s, 12.1 * s), new Size(2.4 * s, 2.4 * s), 0, false, SweepDirection.Clockwise, true));
+                fig.Segments.Add(new ArcSegment(new Point(15.6 * s, 14.3 * s), new Size(1.6 * s, 1.6 * s), 0, false, SweepDirection.Clockwise, true));
+                geom.Figures.Add(fig);
+                cloud.Data = geom;
+                cloud.Fill = fg;
+                canvas.Children.Add(cloud);
+
+                for (int i = 0; i < 2; i++)
+                {
+                    var line = new System.Windows.Shapes.Line();
+                    line.X1 = 7.4 * s;
+                    line.X2 = 16.6 * s;
+                    line.Y1 = (16.1 + i * 2.1) * s;
+                    line.Y2 = (16.1 + i * 2.1) * s;
+                    line.Stroke = fg;
+                    line.StrokeThickness = 1.45 * s;
+                    line.StrokeStartLineCap = PenLineCap.Round;
+                    line.StrokeEndLineCap = PenLineCap.Round;
+                    canvas.Children.Add(line);
+                }
+            }
+            else if (category == "wind")
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var line = new System.Windows.Shapes.Line();
+                    line.X1 = (8.0 - i * 0.5) * s;
+                    line.X2 = (16.0 + (i == 1 ? 1.2 : 0)) * s;
+                    line.Y1 = (12.2 + i * 2.5) * s;
+                    line.Y2 = (12.2 + i * 2.5) * s;
+                    line.Stroke = fg;
+                    line.StrokeThickness = 1.5 * s;
+                    line.StrokeStartLineCap = PenLineCap.Round;
+                    line.StrokeEndLineCap = PenLineCap.Round;
+                    canvas.Children.Add(line);
+                }
+            }
+            else if (category == "thunder")
+            {
+                var bolt = new System.Windows.Shapes.Polygon();
+                bolt.Points = new PointCollection()
+                {
+                    new Point(12.8 * s, 9.5 * s),
+                    new Point(9.5 * s, 14.5 * s),
+                    new Point(12.0 * s, 14.5 * s),
+                    new Point(11.0 * s, 19.0 * s),
+                    new Point(15.0 * s, 13.5 * s),
+                    new Point(12.3 * s, 13.5 * s)
+                };
+                bolt.Fill = fg;
+                canvas.Children.Add(bolt);
+            }
+            else if (category == "snow" || category == "ice")
+            {
+                double cx = 12.0 * s, cy = 14.5 * s, rad = 3.8 * s;
+                for (int a = 0; a < 3; a++)
+                {
+                    double ang = a * Math.PI / 3.0;
+                    var ln = new System.Windows.Shapes.Line();
+                    ln.X1 = cx - Math.Cos(ang) * rad;
+                    ln.Y1 = cy - Math.Sin(ang) * rad;
+                    ln.X2 = cx + Math.Cos(ang) * rad;
+                    ln.Y2 = cy + Math.Sin(ang) * rad;
+                    ln.Stroke = fg;
+                    ln.StrokeThickness = 1.5 * s;
+                    ln.StrokeStartLineCap = PenLineCap.Round;
+                    ln.StrokeEndLineCap = PenLineCap.Round;
+                    canvas.Children.Add(ln);
+                }
+            }
+            else if (category == "rain")
+            {
+                var drop = new System.Windows.Shapes.Polygon();
+                drop.Points = new PointCollection()
+                {
+                    new Point(12.0 * s, 9.8 * s),
+                    new Point(15.0 * s, 15.2 * s),
+                    new Point(12.0 * s, 18.2 * s),
+                    new Point(9.0 * s, 15.2 * s)
+                };
+                drop.Fill = fg;
+                canvas.Children.Add(drop);
+            }
+            else
+            {
+                // Exclamation mark
+                var bar = new System.Windows.Shapes.Line();
+                bar.X1 = 12.0 * s; bar.Y1 = 9.5 * s;
+                bar.X2 = 12.0 * s; bar.Y2 = 14.8 * s;
+                bar.Stroke = fg;
+                bar.StrokeThickness = 2.1 * s;
+                bar.StrokeStartLineCap = PenLineCap.Round;
+                bar.StrokeEndLineCap = PenLineCap.Round;
+                canvas.Children.Add(bar);
+
+                var dot = new Ellipse { Width = 2.2 * s, Height = 2.2 * s, Fill = fg };
+                Canvas.SetLeft(dot, 10.9 * s);
+                Canvas.SetTop(dot, 16.4 * s);
+                canvas.Children.Add(dot);
             }
         }
     }
