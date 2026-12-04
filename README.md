@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.7
+# RuWeatherWidget v1.4.8
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.7-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.8-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -46,6 +46,12 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.4.8
+- **Предупреждения об угрозе БПЛА и ракетной опасности:** виджет отслеживает активные региональные угрозы (БПЛА, ПВО, ракетная/баллистическая опасность) для выбранного города или координат.
+- **Понятные иконки и баннеры:** добавлены векторные иконки квадрокоптера (БПЛА) и ракеты внутри предупреждающего треугольника, а также отдельные баннеры в окне прогноза.
+- **Умное чередование на панели задач:** если одновременно активны и погодное предупреждение, и угроза БПЛА/баллистики, виджет на панели задач автоматически чередует их каждые 5 секунд, а внутри окна прогноза отображаются оба предупреждения одновременно.
+- **Переключатель в контекстном меню:** добавлен пункт `🚨 Угроза БПЛА и баллистики` для быстрого включения или отключения оповещений об угрозах.
 
 ## 🚀 Что нового в версии 1.4.7
 
