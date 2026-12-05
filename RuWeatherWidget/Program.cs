@@ -20,6 +20,13 @@ using System.Reflection;
 using System.Windows.Markup;
 using Microsoft.Win32;
 
+[assembly: AssemblyTitle("RuWeatherWidget")]
+[assembly: AssemblyDescription("Нативный виджет погоды, Яндекс.Радар и предупреждения для панели задач Windows 10/11")]
+[assembly: AssemblyProduct("RuWeatherWidget")]
+[assembly: AssemblyVersion("1.4.9.0")]
+[assembly: AssemblyFileVersion("1.4.9.0")]
+[assembly: AssemblyInformationalVersion("1.4.9")]
+
 namespace RuWeatherWidget
 {
     public class WeatherData
