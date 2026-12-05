@@ -23,9 +23,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("RuWeatherWidget")]
 [assembly: AssemblyDescription("Нативный виджет погоды, Яндекс.Радар и предупреждения для панели задач Windows 10/11")]
 [assembly: AssemblyProduct("RuWeatherWidget")]
-[assembly: AssemblyVersion("1.4.9.0")]
-[assembly: AssemblyFileVersion("1.4.9.0")]
-[assembly: AssemblyInformationalVersion("1.4.9")]
+[assembly: AssemblyVersion(RuWeatherWidget.Program.AppVersion + ".0")]
+[assembly: AssemblyFileVersion(RuWeatherWidget.Program.AppVersion + ".0")]
+[assembly: AssemblyInformationalVersion(RuWeatherWidget.Program.AppVersion)]
 
 namespace RuWeatherWidget
 {
@@ -225,7 +225,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.4.7";
+        public const string AppVersion = "1.4.9";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
