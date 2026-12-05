@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.8
+# RuWeatherWidget v1.4.9
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.8-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.9-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -46,6 +46,11 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.4.9
+- **Положение на панели задач (слева / справа / авто):** в контекстном меню добавлен подпункт `📌 Положение на панели задач`, позволяющий закрепить виджет в правой части панели задач (рядом с системным треем) — удобно для Windows 10 и Windows 11 с кнопкой «Пуск» слева.
+- **Умное позиционирование всплывающего окна:** при закреплении справа окно прогноза и карты осадков автоматически выравнивается по правому краю виджета и не выходит за пределы экрана.
+- **Автоопределение Windows 10:** режим `Авто` автоматически размещает виджет справа на Windows 10 и при левом выравнивании «Пуска» на Windows 11.
 
 ## 🚀 Что нового в версии 1.4.8
 - **Предупреждения об угрозе БПЛА и ракетной опасности:** виджет отслеживает активные региональные угрозы (БПЛА, ПВО, ракетная/баллистическая опасность) для выбранного города или координат.
