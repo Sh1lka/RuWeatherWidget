@@ -69,6 +69,7 @@ namespace RuWeatherWidget
         public double Lon = 30.3351;
         public bool AutoStart = true;
         public string PositionMode = "OnTaskbar";
+        public string TaskbarAnchor = "Auto"; // "Auto", "Left", "Right"
         public int RefreshIntervalMinutes = 15;
         public string WeatherProvider = "Yandex"; // "Yandex", "AccuWeather", "MailRu"
         public string AccuWeatherApiKey = "";
@@ -510,6 +511,9 @@ namespace RuWeatherWidget
                     var mPos = Regex.Match(txt, "\"PositionMode\":\\s*\"([^\"]+)\"");
                     if (mPos.Success) _config.PositionMode = mPos.Groups[1].Value;
 
+                    var mAnchor = Regex.Match(txt, "\"TaskbarAnchor\":\\s*\"([^\"]+)\"");
+                    if (mAnchor.Success) _config.TaskbarAnchor = mAnchor.Groups[1].Value;
+
                     var mInterval = Regex.Match(txt, "\"RefreshIntervalMinutes\":\\s*(\\d+)");
                     if (mInterval.Success) _config.RefreshIntervalMinutes = int.Parse(mInterval.Groups[1].Value);
                     if (_config.RefreshIntervalMinutes < 1) _config.RefreshIntervalMinutes = 15;
@@ -535,8 +539,8 @@ namespace RuWeatherWidget
             try
             {
                 string json = string.Format(CultureInfo.InvariantCulture,
-                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"RefreshIntervalMinutes\": {6},\r\n  \"WeatherProvider\": \"{7}\",\r\n  \"AccuWeatherApiKey\": \"{8}\",\r\n  \"ShowWeatherAlerts\": {9},\r\n  \"ShowThreatAlerts\": {10}\r\n}}",
-                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false", _config.ShowThreatAlerts ? "true" : "false");
+                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"TaskbarAnchor\": \"{6}\",\r\n  \"RefreshIntervalMinutes\": {7},\r\n  \"WeatherProvider\": \"{8}\",\r\n  \"AccuWeatherApiKey\": \"{9}\",\r\n  \"ShowWeatherAlerts\": {10},\r\n  \"ShowThreatAlerts\": {11}\r\n}}",
+                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.TaskbarAnchor ?? "Auto", _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false", _config.ShowThreatAlerts ? "true" : "false");
                 File.WriteAllText(_configPath, json, Encoding.UTF8);
 
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -2737,6 +2741,39 @@ namespace RuWeatherWidget
             };
             menu.Items.Add(mAuto);
 
+            // Taskbar position submenu
+            var mAnchor = new MenuItem();
+            string curAnchor = _app.Config.TaskbarAnchor ?? "Auto";
+            string anchorLabel = string.Equals(curAnchor, "Right", StringComparison.OrdinalIgnoreCase) ? "Справа" :
+                                 (string.Equals(curAnchor, "Left", StringComparison.OrdinalIgnoreCase) ? "Слева" : "Авто");
+            mAnchor.Header = "📌  Положение на панели задач (" + anchorLabel + ")";
+            var anchorOptions = new[]
+            {
+                new { Key = "Auto", Title = "Авто (по положению Пуска)" },
+                new { Key = "Left", Title = "Закрепить слева" },
+                new { Key = "Right", Title = "Закрепить справа (рядом с треем)" }
+            };
+            foreach (var opt in anchorOptions)
+            {
+                string optKey = opt.Key;
+                var mOpt = new MenuItem();
+                mOpt.Header = opt.Title;
+                mOpt.IsCheckable = true;
+                mOpt.IsChecked = string.Equals(curAnchor, optKey, StringComparison.OrdinalIgnoreCase);
+                mOpt.Click += delegate
+                {
+                    _app.Config.TaskbarAnchor = optKey;
+                    _app.SaveConfig();
+                    UpdatePosition();
+                    if (_app.Flyout != null && _app.Flyout.IsVisible)
+                    {
+                        _app.Flyout.PositionAbove(this);
+                    }
+                };
+                mAnchor.Items.Add(mOpt);
+            }
+            menu.Items.Add(mAnchor);
+
             var mAlerts = new MenuItem();
             mAlerts.Header = "⚠️  Предупреждения о погоде";
             mAlerts.IsCheckable = true;
@@ -2998,16 +3035,37 @@ namespace RuWeatherWidget
                 dpiY = source.CompositionTarget.TransformToDevice.M22;
             }
 
+            bool alignRight = false;
+            string anchor = (_app != null && _app.Config != null && !string.IsNullOrEmpty(_app.Config.TaskbarAnchor))
+                ? _app.Config.TaskbarAnchor : "Auto";
+            if (string.Equals(anchor, "Right", StringComparison.OrdinalIgnoreCase))
+                alignRight = true;
+            else if (string.Equals(anchor, "Left", StringComparison.OrdinalIgnoreCase))
+                alignRight = false;
+            else
+                alignRight = (GetTaskbarAlignment() == 0);
+
             int targetLeft = 12;
-            int taskbarAl = GetTaskbarAlignment();
-            if (taskbarAl == 0 && hTray != IntPtr.Zero)
+            if (alignRight)
             {
-                IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
-                if (hNotify != IntPtr.Zero)
+                bool placed = false;
+                if (hTray != IntPtr.Zero)
                 {
-                    RECT nr;
-                    GetWindowRect(hNotify, out nr);
-                    targetLeft = (int)((nr.Left / dpiX) - Width - 12);
+                    IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
+                    if (hNotify != IntPtr.Zero)
+                    {
+                        RECT nr;
+                        GetWindowRect(hNotify, out nr);
+                        if (nr.Right > nr.Left)
+                        {
+                            targetLeft = (int)((nr.Left / dpiX) - Width - 12);
+                            placed = true;
+                        }
+                    }
+                }
+                if (!placed)
+                {
+                    targetLeft = (int)(SystemParameters.PrimaryScreenWidth - Width - 12);
                 }
             }
 
@@ -3100,6 +3158,18 @@ namespace RuWeatherWidget
                     {
                         var val = key.GetValue("TaskbarAl");
                         if (val is int) return (int)val;
+                    }
+                }
+                using (var verKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (verKey != null)
+                    {
+                        var bStr = verKey.GetValue("CurrentBuildNumber") as string;
+                        int build;
+                        if (int.TryParse(bStr, out build) && build > 0 && build < 22000)
+                        {
+                            return 0; // Windows 10: Start is always on the left
+                        }
                     }
                 }
             }
@@ -4603,7 +4673,15 @@ namespace RuWeatherWidget
                 dpiY = source.CompositionTarget.TransformToDevice.M22;
             }
 
-            Left = taskbarWin.Left;
+            double screenWidth = SystemParameters.PrimaryScreenWidth;
+            double targetLeft = taskbarWin.Left;
+            if (targetLeft + Width > screenWidth - 12)
+            {
+                targetLeft = taskbarWin.Left + taskbarWin.Width - Width;
+            }
+            if (targetLeft + Width > screenWidth - 12) targetLeft = screenWidth - Width - 12;
+            if (targetLeft < 12) targetLeft = 12;
+            Left = targetLeft;
             Top = taskbarWin.Top - Height - 8;
             if (Top < 10) Top = 10;
             var helper = new System.Windows.Interop.WindowInteropHelper(this);
