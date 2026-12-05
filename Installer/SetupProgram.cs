@@ -13,6 +13,13 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 
+[assembly: AssemblyTitle("RuWeatherWidget Setup")]
+[assembly: AssemblyDescription("Установщик виджета погоды RuWeatherWidget для Windows 10/11")]
+[assembly: AssemblyProduct("RuWeatherWidget")]
+[assembly: AssemblyVersion("1.4.9.0")]
+[assembly: AssemblyFileVersion("1.4.9.0")]
+[assembly: AssemblyInformationalVersion("1.4.9")]
+
 namespace RuWeatherInstaller
 {
     public class SetupProgram : Application
