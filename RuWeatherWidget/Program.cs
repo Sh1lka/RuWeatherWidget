@@ -225,7 +225,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.4.9";
+        public const string AppVersion = "1.4.10";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -750,6 +750,7 @@ namespace RuWeatherWidget
 
                     if (data != null)
                     {
+                        WeatherIcons.ApplyNightIcon(data);
                         try { DetectWeatherAlert(data); } catch (Exception ex) { Log("DetectWeatherAlert err: " + ex.Message); }
                         try { DetectThreatAlert(data); } catch (Exception ex) { Log("DetectThreatAlert err: " + ex.Message); }
                         _currentData = data;
@@ -2956,7 +2957,7 @@ namespace RuWeatherWidget
                 }
                 else
                 {
-                    string icon = _lastWeatherData != null ? _lastWeatherData.IconType : "partly_cloudy";
+                    string icon = _lastWeatherData != null ? WeatherIcons.GetDisplayIconType(_lastWeatherData) : "partly_cloudy";
                     WeatherIcons.DrawIcon(_iconCanvas, icon, 24, isLight);
                 }
             }
@@ -4537,7 +4538,7 @@ namespace RuWeatherWidget
             }
 
             bool isLight = ThemeManager.IsAppLight();
-            WeatherIcons.DrawIcon(_heroIcon, d.IconType, 52, isLight);
+            WeatherIcons.DrawIcon(_heroIcon, WeatherIcons.GetDisplayIconType(d), 52, isLight);
 
             bool showWeatherAlert = _app.Config.ShowWeatherAlerts && d.Alert != null;
             bool showThreatAlert = _app.Config.ShowThreatAlerts && d.Threat != null;
@@ -5093,6 +5094,56 @@ namespace RuWeatherWidget
             return "cloudy";
         }
 
+        public static bool IsNightNow(WeatherData data)
+        {
+            TimeSpan nowTime = DateTime.Now.TimeOfDay;
+            if (data != null)
+            {
+                TimeSpan sr, ss;
+                if (TryParseClock(data.Sunrise, out sr) && TryParseClock(data.Sunset, out ss) && sr < ss)
+                {
+                    return nowTime < sr || nowTime >= ss;
+                }
+            }
+            return nowTime.Hours >= 21 || nowTime.Hours < 6;
+        }
+
+        private static bool TryParseClock(string s, out TimeSpan ts)
+        {
+            ts = TimeSpan.Zero;
+            if (string.IsNullOrEmpty(s)) return false;
+            DateTime dt;
+            if (DateTime.TryParseExact(s.Trim(), new[] { "H:mm", "HH:mm" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+            {
+                ts = dt.TimeOfDay;
+                return true;
+            }
+            return false;
+        }
+
+        public static string GetDisplayIconType(WeatherData data)
+        {
+            if (data == null) return "cloudy";
+            string icon = data.IconType ?? "cloudy";
+            if (IsNightNow(data))
+            {
+                if (icon == "sun") return "moon";
+                if (icon == "partly_cloudy") return "partly_cloudy_night";
+            }
+            else
+            {
+                if (icon == "moon") return "sun";
+                if (icon == "partly_cloudy_night") return "partly_cloudy";
+            }
+            return icon;
+        }
+
+        public static void ApplyNightIcon(WeatherData data)
+        {
+            if (data == null) return;
+            data.IconType = GetDisplayIconType(data);
+        }
+
         public static void DrawIcon(Canvas canvas, string iconType, double size, bool isLight = false)
         {
             canvas.Children.Clear();
@@ -5101,8 +5152,12 @@ namespace RuWeatherWidget
 
             if (iconType == "sun")
                 DrawSun(canvas, size, isLight);
+            else if (iconType == "moon")
+                DrawMoon(canvas, size, isLight);
             else if (iconType == "partly_cloudy")
                 DrawSunBehindCloud(canvas, size, isLight);
+            else if (iconType == "partly_cloudy_night")
+                DrawMoonBehindCloud(canvas, size, isLight);
             else if (iconType == "thunder")
                 DrawThunder(canvas, size, isLight);
             else if (iconType == "snow")
@@ -5124,6 +5179,34 @@ namespace RuWeatherWidget
             Canvas.SetLeft(sun, s * 0.14);
             Canvas.SetTop(sun, s * 0.14);
             c.Children.Add(sun);
+        }
+
+        private static void DrawMoon(Canvas c, double s, bool isLight)
+        {
+            var outer = new EllipseGeometry(new Point(s * 0.50, s * 0.50), s * 0.36, s * 0.36);
+            var inner = new EllipseGeometry(new Point(s * 0.66, s * 0.38), s * 0.31, s * 0.31);
+            var crescent = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
+            crescent.Freeze();
+
+            var path = new System.Windows.Shapes.Path();
+            path.Data = crescent;
+            path.Fill = new SolidColorBrush(isLight ? Color.FromRgb(215, 130, 0) : Color.FromRgb(255, 205, 45));
+            c.Children.Add(path);
+        }
+
+        private static void DrawMoonBehindCloud(Canvas c, double s, bool isLight)
+        {
+            var outer = new EllipseGeometry(new Point(s * 0.68, s * 0.28), s * 0.22, s * 0.22);
+            var inner = new EllipseGeometry(new Point(s * 0.78, s * 0.21), s * 0.19, s * 0.19);
+            var crescent = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
+            crescent.Freeze();
+
+            var path = new System.Windows.Shapes.Path();
+            path.Data = crescent;
+            path.Fill = new SolidColorBrush(isLight ? Color.FromRgb(215, 130, 0) : Color.FromRgb(255, 205, 45));
+            c.Children.Add(path);
+
+            DrawCloud(c, s * 0.9, isLight ? Color.FromRgb(120, 155, 185) : Color.FromRgb(190, 215, 240));
         }
 
         private static void DrawSunBehindCloud(Canvas c, double s, bool isLight)
