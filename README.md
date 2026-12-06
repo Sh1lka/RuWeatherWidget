@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.9
+# RuWeatherWidget v1.4.10
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.9-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.4.10-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -59,6 +59,9 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.4.10
+- **Вечерние и ночные иконки погоды:** после заката (по времени восхода/заката для выбранного города) вместо солнца отображается луна при ясном небе и луна за облаком при переменной облачности — как на панели задач, так и во всплывающем окне.
 
 ## 🚀 Что нового в версии 1.4.9
 - **Положение на панели задач (слева / справа / авто):** в контекстном меню добавлен подпункт `📌 Положение на панели задач`, позволяющий закрепить виджет в правой части панели задач (рядом с системным треем) — удобно для Windows 10 и Windows 11 с кнопкой «Пуск» слева.
