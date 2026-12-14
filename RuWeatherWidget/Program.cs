@@ -77,6 +77,7 @@ namespace RuWeatherWidget
         public bool AutoStart = true;
         public string PositionMode = "OnTaskbar";
         public string TaskbarAnchor = "Auto"; // "Auto", "Left", "Right"
+        public string RadarLocationMode = "City"; // "City", "Geolocation"
         public int RefreshIntervalMinutes = 15;
         public string WeatherProvider = "Yandex"; // "Yandex", "AccuWeather", "MailRu"
         public string AccuWeatherApiKey = "";
@@ -225,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.4.10";
+        public const string AppVersion = "1.5.0";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -521,6 +522,9 @@ namespace RuWeatherWidget
                     var mAnchor = Regex.Match(txt, "\"TaskbarAnchor\":\\s*\"([^\"]+)\"");
                     if (mAnchor.Success) _config.TaskbarAnchor = mAnchor.Groups[1].Value;
 
+                    var mRadarLoc = Regex.Match(txt, "\"RadarLocationMode\":\\s*\"([^\"]+)\"");
+                    if (mRadarLoc.Success) _config.RadarLocationMode = mRadarLoc.Groups[1].Value;
+
                     var mInterval = Regex.Match(txt, "\"RefreshIntervalMinutes\":\\s*(\\d+)");
                     if (mInterval.Success) _config.RefreshIntervalMinutes = int.Parse(mInterval.Groups[1].Value);
                     if (_config.RefreshIntervalMinutes < 1) _config.RefreshIntervalMinutes = 15;
@@ -546,8 +550,8 @@ namespace RuWeatherWidget
             try
             {
                 string json = string.Format(CultureInfo.InvariantCulture,
-                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"TaskbarAnchor\": \"{6}\",\r\n  \"RefreshIntervalMinutes\": {7},\r\n  \"WeatherProvider\": \"{8}\",\r\n  \"AccuWeatherApiKey\": \"{9}\",\r\n  \"ShowWeatherAlerts\": {10},\r\n  \"ShowThreatAlerts\": {11}\r\n}}",
-                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.TaskbarAnchor ?? "Auto", _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false", _config.ShowThreatAlerts ? "true" : "false");
+                    "{{\r\n  \"City\": \"{0}\",\r\n  \"CitySlug\": \"{1}\",\r\n  \"Lat\": {2:F4},\r\n  \"Lon\": {3:F4},\r\n  \"AutoStart\": {4},\r\n  \"PositionMode\": \"{5}\",\r\n  \"TaskbarAnchor\": \"{6}\",\r\n  \"RadarLocationMode\": \"{7}\",\r\n  \"RefreshIntervalMinutes\": {8},\r\n  \"WeatherProvider\": \"{9}\",\r\n  \"AccuWeatherApiKey\": \"{10}\",\r\n  \"ShowWeatherAlerts\": {11},\r\n  \"ShowThreatAlerts\": {12}\r\n}}",
+                    _config.City, _config.CitySlug, _config.Lat, _config.Lon, _config.AutoStart ? "true" : "false", _config.PositionMode, _config.TaskbarAnchor ?? "Auto", _config.RadarLocationMode ?? "City", _config.RefreshIntervalMinutes, _config.WeatherProvider ?? "Yandex", _config.AccuWeatherApiKey ?? "", _config.ShowWeatherAlerts ? "true" : "false", _config.ShowThreatAlerts ? "true" : "false");
                 File.WriteAllText(_configPath, json, Encoding.UTF8);
 
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -2782,6 +2786,36 @@ namespace RuWeatherWidget
             }
             menu.Items.Add(mAnchor);
 
+            // Radar map location mode submenu
+            var mRadarLoc = new MenuItem();
+            string curRadarLoc = _app.Config.RadarLocationMode ?? "City";
+            string radarLocLabel = string.Equals(curRadarLoc, "Geolocation", StringComparison.OrdinalIgnoreCase) ? "Геолокация" : "Город";
+            mRadarLoc.Header = "🗺️  Карта осадков (" + radarLocLabel + ")";
+            var radarLocOptions = new[]
+            {
+                new { Key = "City", Title = "Город (выбранный по умолчанию)" },
+                new { Key = "Geolocation", Title = "Геолокация (текущее местоположение)" }
+            };
+            foreach (var opt in radarLocOptions)
+            {
+                string optKey = opt.Key;
+                var mOpt = new MenuItem();
+                mOpt.Header = opt.Title;
+                mOpt.IsCheckable = true;
+                mOpt.IsChecked = string.Equals(curRadarLoc, optKey, StringComparison.OrdinalIgnoreCase);
+                mOpt.Click += delegate
+                {
+                    _app.Config.RadarLocationMode = optKey;
+                    _app.SaveConfig();
+                    if (_app.Flyout != null)
+                    {
+                        _app.Flyout.OnRadarLocationModeChanged();
+                    }
+                };
+                mRadarLoc.Items.Add(mOpt);
+            }
+            menu.Items.Add(mRadarLoc);
+
             var mAlerts = new MenuItem();
             mAlerts.Header = "⚠️  Предупреждения о погоде";
             mAlerts.IsCheckable = true;
@@ -4069,13 +4103,36 @@ namespace RuWeatherWidget
             {
                 try
                 {
-                    string url = string.Format(CultureInfo.InvariantCulture, "https://yandex.ru/pogoda/ru/maps/nowcast?lat={0:F4}&lon={1:F4}", _app.Config.Lat, _app.Config.Lon);
+                    bool useGeo = IsRadarGeolocationMode();
+                    bool hasRealGeo = (_realGeoLat != 0 && _realGeoLon != 0);
+                    double mapLat = (useGeo && hasRealGeo) ? _realGeoLat : _app.Config.Lat;
+                    double mapLon = (useGeo && hasRealGeo) ? _realGeoLon : _app.Config.Lon;
+                    string url = string.Format(CultureInfo.InvariantCulture, "https://yandex.ru/pogoda/ru/maps/nowcast?lat={0:F4}&lon={1:F4}", mapLat, mapLon);
                     Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                 }
                 catch { }
             };
             Grid.SetRow(btnYandex, 2);
             _pageRadar.Children.Add(btnYandex);
+        }
+
+        private bool IsRadarGeolocationMode()
+        {
+            return _app != null && _app.Config != null &&
+                   string.Equals(_app.Config.RadarLocationMode, "Geolocation", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void OnRadarLocationModeChanged()
+        {
+            _lastRadarUrl = "";
+            if (IsRadarGeolocationMode())
+            {
+                EnsureRealLocationAsync();
+            }
+            if (IsVisible && _currentPage == 1)
+            {
+                LoadRadarMap();
+            }
         }
 
         private void PushRealLocationToWebView()
@@ -4090,6 +4147,10 @@ namespace RuWeatherWidget
                             "window.__realLat = {0:F6}; window.__realLon = {1:F6}; window.__realAcc = {2:F0};",
                             _realGeoLat, _realGeoLon, _realGeoAcc);
                         await _webView.CoreWebView2.ExecuteScriptAsync(js);
+                    }
+                    if (IsRadarGeolocationMode() && IsVisible && _currentPage == 1)
+                    {
+                        LoadRadarMap();
                     }
                 }
                 catch { }
@@ -4173,6 +4234,10 @@ namespace RuWeatherWidget
                     }
                 }
                 catch { }
+                if (_realGeoLat == 0 && _realGeoLon == 0)
+                {
+                    _geoFetchStarted = false;
+                }
             });
         }
 
@@ -4187,14 +4252,29 @@ namespace RuWeatherWidget
                 {
                     if (!IsVisible || _currentPage != 1) return;
 
+                    bool useGeo = IsRadarGeolocationMode();
+                    bool hasRealGeo = (_realGeoLat != 0 && _realGeoLon != 0);
+                    double mapLat = (useGeo && hasRealGeo) ? _realGeoLat : _app.Config.Lat;
+                    double mapLon = (useGeo && hasRealGeo) ? _realGeoLon : _app.Config.Lon;
+                    int mapZoom = (useGeo && hasRealGeo) ? 10 : 9;
+
                     if (_txtRadarCity != null)
                     {
-                        _txtRadarCity.Text = "📍 " + _app.Config.City + string.Format(CultureInfo.InvariantCulture, " ({0:F2}°, {1:F2}°)", _app.Config.Lat, _app.Config.Lon);
+                        if (useGeo)
+                        {
+                            _txtRadarCity.Text = hasRealGeo
+                                ? "📍 Текущее местоположение" + string.Format(CultureInfo.InvariantCulture, " ({0:F2}°, {1:F2}°)", mapLat, mapLon)
+                                : "📍 " + _app.Config.City + " (определение геолокации...)";
+                        }
+                        else
+                        {
+                            _txtRadarCity.Text = "📍 " + _app.Config.City + string.Format(CultureInfo.InvariantCulture, " ({0:F2}°, {1:F2}°)", mapLat, mapLon);
+                        }
                     }
 
                     string url = string.Format(CultureInfo.InvariantCulture,
-                        "https://yandex.ru/pogoda/ru/maps/nowcast?lat={0:F4}&lon={1:F4}&ll={1:F4}_{0:F4}&z=9",
-                        _app.Config.Lat, _app.Config.Lon);
+                        "https://yandex.ru/pogoda/ru/maps/nowcast?lat={0:F4}&lon={1:F4}&ll={1:F4}_{0:F4}&z={2}",
+                        mapLat, mapLon, mapZoom);
 
                     if (_lblMapLoading != null)
                     {
