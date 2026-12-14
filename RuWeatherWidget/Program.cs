@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.0";
+        public const string AppVersion = "1.5.1";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -2387,9 +2387,9 @@ namespace RuWeatherWidget
             _alertCycleTimer.Interval = TimeSpan.FromSeconds(5);
             _alertCycleTimer.Tick += (s, e) =>
             {
-                if (_lastWeatherData != null &&
-                    _app.ShouldShowAlertOnTaskbar(_lastWeatherData) &&
-                    _app.ShouldShowThreatOnTaskbar(_lastWeatherData))
+                if (_lastWeatherData != null && _app != null && _app.Config != null &&
+                    _app.Config.ShowWeatherAlerts && _lastWeatherData.Alert != null &&
+                    _app.Config.ShowThreatAlerts && _lastWeatherData.Threat != null)
                 {
                     _showThreatTurn = !_showThreatTurn;
                     UpdateWeather(_lastWeatherData);
@@ -2936,6 +2936,20 @@ namespace RuWeatherWidget
             return null;
         }
 
+        private WeatherAlert GetTaskbarIconAlert(WeatherData data)
+        {
+            if (data == null || _app == null || _app.Config == null) return null;
+            WeatherAlert bannerAlert = GetActiveTaskbarAlert(data);
+            if (bannerAlert != null) return bannerAlert;
+
+            bool w = _app.Config.ShowWeatherAlerts && data.Alert != null;
+            bool t = _app.Config.ShowThreatAlerts && data.Threat != null;
+            if (w && t) return _showThreatTurn ? data.Threat : data.Alert;
+            if (t) return data.Threat;
+            if (w) return data.Alert;
+            return null;
+        }
+
         public void UpdateWeather(WeatherData data)
         {
             _lastWeatherData = data;
@@ -2982,12 +2996,12 @@ namespace RuWeatherWidget
                 _txtCond.Foreground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
             }
 
-            WeatherAlert activeAlert = GetActiveTaskbarAlert(_lastWeatherData);
+            WeatherAlert iconAlert = GetTaskbarIconAlert(_lastWeatherData);
             if (_iconCanvas != null)
             {
-                if (activeAlert != null)
+                if (iconAlert != null)
                 {
-                    WeatherIcons.DrawAlertIcon(_iconCanvas, activeAlert.Category, activeAlert.Severity, 24);
+                    WeatherIcons.DrawAlertIcon(_iconCanvas, iconAlert.Category, iconAlert.Severity, 24);
                 }
                 else
                 {
@@ -2996,7 +3010,7 @@ namespace RuWeatherWidget
                 }
             }
 
-            if (activeAlert != null)
+            if (iconAlert != null)
             {
                 var tipBorder = new Border();
                 tipBorder.Background = new SolidColorBrush(isLight ? Color.FromRgb(242, 242, 242) : Color.FromRgb(44, 44, 44));
@@ -3007,16 +3021,16 @@ namespace RuWeatherWidget
 
                 var tipStack = new StackPanel();
                 var tipMain = new TextBlock();
-                tipMain.Text = activeAlert.Title + "  " + activeAlert.Subtitle;
+                tipMain.Text = iconAlert.Title + "  " + iconAlert.Subtitle;
                 tipMain.FontSize = 12;
                 tipMain.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
                 tipMain.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White;
                 tipStack.Children.Add(tipMain);
 
-                if (!string.IsNullOrEmpty(activeAlert.Description))
+                if (!string.IsNullOrEmpty(iconAlert.Description))
                 {
                     var tipSub = new TextBlock();
-                    tipSub.Text = activeAlert.Description + "  •  Сейчас: " + _lastWeatherData.Temp;
+                    tipSub.Text = iconAlert.Description + "  •  Сейчас: " + _lastWeatherData.Temp;
                     tipSub.FontSize = 10.5;
                     tipSub.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
                     tipSub.Foreground = isLight ? new SolidColorBrush(Color.FromRgb(95, 95, 95)) : new SolidColorBrush(Color.FromRgb(185, 185, 185));
