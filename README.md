@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.4.10
+# RuWeatherWidget v1.5.0
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.4.10-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.5.0-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -20,7 +20,7 @@
 
 ## 📸 Скриншоты
 
-### 🔹 Интеграция в панель задач Windows 11 или Windows 10
+### 🔹 Интеграция в панель задач Windows 11
 Нативный виджет на панели задач рядом с кнопкой «Пуск» и поиском, полностью повторяющий Fluent-стиль Windows 11:
 <p align="center">
   <img src="docs/screenshots/taskbar.png" alt="Виджет на панели задач" width="850" />
@@ -59,6 +59,11 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.5.0
+- **Режим открытия карты осадков («Город» / «Геолокация»):** в контекстном меню добавлен подпункт `🗺️ Карта осадков`, позволяющий выбрать, где карта Яндекс.Радара открывается сразу:
+  - **Город (по умолчанию)** — открывает карту на выбранном в виджете городе.
+  - **Геолокация** — сразу открывает карту на вашем текущем местоположении (Windows Location Service + запасное определение по IP), включая кнопку «Открыть полную карту в Яндекс.Погоде».
 
 ## 🚀 Что нового в версии 1.4.10
 - **Вечерние и ночные иконки погоды:** после заката (по времени восхода/заката для выбранного города) вместо солнца отображается луна при ясном небе и луна за облаком при переменной облачности — как на панели задач, так и во всплывающем окне.
