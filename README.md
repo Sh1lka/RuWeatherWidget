@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.5.0
+# RuWeatherWidget v1.5.1
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.5.0-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.5.1-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -59,6 +59,9 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.5.1
+- **Постоянная предупреждающая иконка до отмены оповещения:** после клика по виджету текст на панели задач возвращается к обычной температуре и погоде (например, `+2°C / Туман`), но предупреждающий треугольник (погода, БПЛА или ракетная опасность) и подсказка при наведении сохраняются на панели задач до фактической отмены оповещения. Если одновременно активны погодное предупреждение и угроза БПЛА/баллистики, иконки продолжают чередоваться каждые 5 секунд.
 
 ## 🚀 Что нового в версии 1.5.0
 - **Режим открытия карты осадков («Город» / «Геолокация»):** в контекстном меню добавлен подпункт `🗺️ Карта осадков`, позволяющий выбрать, где карта Яндекс.Радара открывается сразу:
