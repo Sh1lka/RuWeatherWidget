@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.1";
+        public const string AppVersion = "1.5.2";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -908,11 +908,12 @@ namespace RuWeatherWidget
                             {
                                 bestPri = 6;
                                 firstHitIdx = i;
+                                bool isHail = (code == 96 || code == 99);
                                 alert = new WeatherAlert
                                 {
-                                    Title = (code == 96 || code == 99) ? "Предупреждение о грозе с градом" : "Предупреждение о грозе",
-                                    Category = "thunder",
-                                    Severity = (code == 96 || code == 99) ? 3 : 2
+                                    Title = isHail ? "Предупреждение о грозе с градом" : "Предупреждение о грозе",
+                                    Category = isHail ? "hail" : "thunder",
+                                    Severity = isHail ? 3 : 2
                                 };
                             }
                             else if ((code == 56 || code == 57 || code == 66 || code == 67) && bestPri < 5)
@@ -968,16 +969,17 @@ namespace RuWeatherWidget
                                     Description = visText
                                 };
                             }
-                            else if ((t >= 34.0 || t <= -30.0) && bestPri < 1)
+                            else if ((t >= 32.0 || t <= -25.0) && bestPri < 1)
                             {
                                 bestPri = 1;
                                 firstHitIdx = i;
                                 extremeTemp = t;
+                                bool isHeat = t >= 32.0;
                                 alert = new WeatherAlert
                                 {
-                                    Title = t >= 34.0 ? "Предупреждение о сильной жаре" : "Предупреждение о сильном морозе",
-                                    Category = t >= 34.0 ? "heat" : "cold",
-                                    Severity = 2,
+                                    Title = isHeat ? "Предупреждение о сильной жаре" : "Предупреждение о сильном морозе",
+                                    Category = isHeat ? "heat" : "cold",
+                                    Severity = (t >= 36.0 || t <= -32.0) ? 2 : 1,
                                     Description = string.Format(CultureInfo.InvariantCulture, "Ожидается температура около {0:0}°C", extremeTemp)
                                 };
                             }
@@ -1002,20 +1004,36 @@ namespace RuWeatherWidget
                 catch { }
             }
 
-            // 2. Fallback: direct condition text inspection (Yandex / MailRu)
+            // 2. Fallback: direct condition text & temperature inspection (Yandex / MailRu)
             if (alert == null && !string.IsNullOrEmpty(data.Condition))
             {
                 string c = data.Condition.ToLower();
-                if (c.Contains("гроз") || c.Contains("град"))
+                if (c.Contains("град"))
+                    alert = new WeatherAlert { Title = "Предупреждение о граде", Category = "hail", Severity = 3, Description = data.Condition };
+                else if (c.Contains("гроз"))
                     alert = new WeatherAlert { Title = "Предупреждение о грозе", Category = "thunder", Severity = 2, Description = data.Condition };
                 else if (c.Contains("ледян") || c.Contains("гололед") || c.Contains("гололёд"))
                     alert = new WeatherAlert { Title = "Предупреждение о гололёде", Category = "ice", Severity = 2, Description = data.Condition };
+                else if (c.Contains("ураган") || c.Contains("шторм") || c.Contains("шквал"))
+                    alert = new WeatherAlert { Title = "Штормовое предупреждение", Category = "wind", Severity = 2, Description = data.Condition };
                 else if (c.Contains("метел") || c.Contains("сильный снег"))
                     alert = new WeatherAlert { Title = "Предупреждение о метели", Category = "snow", Severity = 2, Description = data.Condition };
                 else if (c.Contains("ливень") || c.Contains("сильный дожд"))
                     alert = new WeatherAlert { Title = "Предупреждение о сильном дожде", Category = "rain", Severity = 2, Description = data.Condition };
                 else if (c.Contains("туман"))
                     alert = new WeatherAlert { Title = "Предупреждение о тумане", Category = "fog", Severity = 1, Description = "Ограниченная видимость: " + data.Condition };
+                else if (!string.IsNullOrEmpty(data.Temp))
+                {
+                    var mTmp = Regex.Match(data.Temp, @"([+-]?\d+)");
+                    int curT;
+                    if (mTmp.Success && int.TryParse(mTmp.Groups[1].Value, out curT))
+                    {
+                        if (curT >= 32)
+                            alert = new WeatherAlert { Title = "Предупреждение о сильной жаре", Category = "heat", Severity = curT >= 36 ? 2 : 1, Description = "Текущая температура: " + data.Temp };
+                        else if (curT <= -25)
+                            alert = new WeatherAlert { Title = "Предупреждение о сильном морозе", Category = "cold", Severity = curT <= -32 ? 2 : 1, Description = "Текущая температура: " + data.Temp };
+                    }
+                }
             }
 
             if (alert != null)
@@ -1190,8 +1208,11 @@ namespace RuWeatherWidget
                     string lowerAll = (kind + " " + desc).ToLower();
                     bool isMissile = kind.Contains("missile") || kind.Contains("ballistic") || kind.Contains("rocket") ||
                                      lowerAll.Contains("ракет") || lowerAll.Contains("баллист");
+                    bool isShelling = kind.Contains("artil") || kind.Contains("shell") ||
+                                      lowerAll.Contains("обстрел") || lowerAll.Contains("артил");
+                    bool isPvo = kind == "pvo" || lowerAll.Contains("пво") || lowerAll.Contains("воздушн");
 
-                    int pri = isMissile ? 3 : (kind == "pvo" ? 2 : 1);
+                    int pri = isMissile ? 4 : (isShelling ? 3 : (isPvo ? 2 : 1));
                     if (pri > bestPri)
                     {
                         bestPri = pri;
@@ -1206,12 +1227,19 @@ namespace RuWeatherWidget
                             }
                         }
 
+                        string tTitle = isMissile ? "Ракетная опасность"
+                            : (isShelling ? "Угроза обстрела"
+                            : (isPvo ? "Воздушная тревога / ПВО" : "Угроза атаки БПЛА"));
+                        string tCat = isMissile ? "missile"
+                            : (isShelling ? "shelling"
+                            : (isPvo ? "pvo" : "uav"));
+
                         bestThreat = new WeatherAlert
                         {
-                            Title = isMissile ? "Ракетная опасность" : (kind == "pvo" ? "Воздушная тревога / ПВО" : "Угроза атаки БПЛА"),
+                            Title = tTitle,
                             Subtitle = subtitle,
                             Description = desc,
-                            Category = isMissile ? "missile" : "uav",
+                            Category = tCat,
                             Severity = 3
                         };
                     }
@@ -5470,19 +5498,22 @@ namespace RuWeatherWidget
             }
             else if (category == "wind")
             {
-                for (int i = 0; i < 3; i++)
-                {
-                    var line = new System.Windows.Shapes.Line();
-                    line.X1 = (8.0 - i * 0.5) * s;
-                    line.X2 = (16.0 + (i == 1 ? 1.2 : 0)) * s;
-                    line.Y1 = (12.2 + i * 2.5) * s;
-                    line.Y2 = (12.2 + i * 2.5) * s;
-                    line.Stroke = fg;
-                    line.StrokeThickness = 1.5 * s;
-                    line.StrokeStartLineCap = PenLineCap.Round;
-                    line.StrokeEndLineCap = PenLineCap.Round;
-                    canvas.Children.Add(line);
-                }
+                // Curved wind gusts with curled tips
+                var g1 = new PathGeometry();
+                var f1 = new PathFigure { StartPoint = new Point(7.6 * s, 13.0 * s), IsClosed = false };
+                f1.Segments.Add(new LineSegment(new Point(13.8 * s, 13.0 * s), true));
+                f1.Segments.Add(new ArcSegment(new Point(13.8 * s, 10.6 * s), new Size(1.3 * s, 1.3 * s), 0, false, SweepDirection.Counterclockwise, true));
+                g1.Figures.Add(f1);
+                var f2 = new PathFigure { StartPoint = new Point(7.0 * s, 15.5 * s), IsClosed = false };
+                f2.Segments.Add(new LineSegment(new Point(16.2 * s, 15.5 * s), true));
+                f2.Segments.Add(new ArcSegment(new Point(16.2 * s, 13.5 * s), new Size(1.1 * s, 1.1 * s), 0, false, SweepDirection.Counterclockwise, true));
+                g1.Figures.Add(f2);
+                var f3 = new PathFigure { StartPoint = new Point(8.4 * s, 17.8 * s), IsClosed = false };
+                f3.Segments.Add(new LineSegment(new Point(13.4 * s, 17.8 * s), true));
+                f3.Segments.Add(new ArcSegment(new Point(13.4 * s, 19.4 * s), new Size(0.9 * s, 0.9 * s), 0, false, SweepDirection.Clockwise, true));
+                g1.Figures.Add(f3);
+                var wp = new System.Windows.Shapes.Path { Data = g1, Stroke = fg, StrokeThickness = 1.35 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(wp);
             }
             else if (category == "thunder")
             {
@@ -5499,9 +5530,33 @@ namespace RuWeatherWidget
                 bolt.Fill = fg;
                 canvas.Children.Add(bolt);
             }
-            else if (category == "snow" || category == "ice")
+            else if (category == "hail")
             {
-                double cx = 12.0 * s, cy = 14.5 * s, rad = 3.8 * s;
+                // Lightning bolt + hailstones
+                var bolt = new System.Windows.Shapes.Polygon();
+                bolt.Points = new PointCollection()
+                {
+                    new Point(12.6 * s, 9.2 * s),
+                    new Point(9.8 * s, 13.6 * s),
+                    new Point(11.9 * s, 13.6 * s),
+                    new Point(11.1 * s, 17.2 * s),
+                    new Point(14.6 * s, 12.6 * s),
+                    new Point(12.2 * s, 12.6 * s)
+                };
+                bolt.Fill = fg;
+                canvas.Children.Add(bolt);
+                double[,] stones = new double[,] { { 8.3, 17.3 }, { 12.0, 18.0 }, { 15.5, 17.3 } };
+                for (int i = 0; i < 3; i++)
+                {
+                    var st = new Ellipse { Width = 2.0 * s, Height = 2.0 * s, Fill = fg };
+                    Canvas.SetLeft(st, stones[i, 0] * s - 1.0 * s);
+                    Canvas.SetTop(st, stones[i, 1] * s - 1.0 * s);
+                    canvas.Children.Add(st);
+                }
+            }
+            else if (category == "snow")
+            {
+                double cx = 12.0 * s, cy = 14.5 * s, rad = 3.9 * s;
                 for (int a = 0; a < 3; a++)
                 {
                     double ang = a * Math.PI / 3.0;
@@ -5511,9 +5566,67 @@ namespace RuWeatherWidget
                     ln.X2 = cx + Math.Cos(ang) * rad;
                     ln.Y2 = cy + Math.Sin(ang) * rad;
                     ln.Stroke = fg;
-                    ln.StrokeThickness = 1.5 * s;
+                    ln.StrokeThickness = 1.45 * s;
                     ln.StrokeStartLineCap = PenLineCap.Round;
                     ln.StrokeEndLineCap = PenLineCap.Round;
+                    canvas.Children.Add(ln);
+                }
+            }
+            else if (category == "ice")
+            {
+                // Sharp ice diamond + icicle shards (distinct from snowflake)
+                var diamond = new System.Windows.Shapes.Polygon();
+                diamond.Points = new PointCollection()
+                {
+                    new Point(12.0 * s, 9.6 * s),
+                    new Point(15.2 * s, 14.2 * s),
+                    new Point(12.0 * s, 18.8 * s),
+                    new Point(8.8 * s, 14.2 * s)
+                };
+                diamond.Stroke = fg;
+                diamond.StrokeThickness = 1.4 * s;
+                diamond.StrokeLineJoin = PenLineJoin.Miter;
+                canvas.Children.Add(diamond);
+
+                var core = new System.Windows.Shapes.Line { X1 = 12.0 * s, Y1 = 11.8 * s, X2 = 12.0 * s, Y2 = 16.6 * s, Stroke = fg, StrokeThickness = 1.3 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(core);
+                var cross = new System.Windows.Shapes.Line { X1 = 10.4 * s, Y1 = 14.2 * s, X2 = 13.6 * s, Y2 = 14.2 * s, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(cross);
+            }
+            else if (category == "heat")
+            {
+                // Thermometer + hot sun rays
+                var stem = new System.Windows.Shapes.Line { X1 = 10.5 * s, Y1 = 10.2 * s, X2 = 10.5 * s, Y2 = 16.2 * s, Stroke = fg, StrokeThickness = 2.0 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(stem);
+                var bulb = new Ellipse { Width = 3.8 * s, Height = 3.8 * s, Fill = fg };
+                Canvas.SetLeft(bulb, 8.6 * s);
+                Canvas.SetTop(bulb, 15.0 * s);
+                canvas.Children.Add(bulb);
+                var sunDot = new Ellipse { Width = 2.8 * s, Height = 2.8 * s, Fill = fg };
+                Canvas.SetLeft(sunDot, 13.2 * s);
+                Canvas.SetTop(sunDot, 11.4 * s);
+                canvas.Children.Add(sunDot);
+                var r1 = new System.Windows.Shapes.Line { X1 = 14.6 * s, Y1 = 10.0 * s, X2 = 14.6 * s, Y2 = 10.8 * s, Stroke = fg, StrokeThickness = 1.1 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var r2 = new System.Windows.Shapes.Line { X1 = 14.6 * s, Y1 = 14.8 * s, X2 = 14.6 * s, Y2 = 15.6 * s, Stroke = fg, StrokeThickness = 1.1 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var r3 = new System.Windows.Shapes.Line { X1 = 16.6 * s, Y1 = 12.8 * s, X2 = 17.4 * s, Y2 = 12.8 * s, Stroke = fg, StrokeThickness = 1.1 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(r1);
+                canvas.Children.Add(r2);
+                canvas.Children.Add(r3);
+            }
+            else if (category == "cold")
+            {
+                // Thermometer (low) + frost star
+                var stem = new System.Windows.Shapes.Line { X1 = 10.2 * s, Y1 = 10.4 * s, X2 = 10.2 * s, Y2 = 16.2 * s, Stroke = fg, StrokeThickness = 1.6 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(stem);
+                var bulb = new Ellipse { Width = 3.6 * s, Height = 3.6 * s, Fill = fg };
+                Canvas.SetLeft(bulb, 8.4 * s);
+                Canvas.SetTop(bulb, 15.1 * s);
+                canvas.Children.Add(bulb);
+                double fcx = 14.8 * s, fcy = 14.5 * s, fr = 2.3 * s;
+                for (int a = 0; a < 3; a++)
+                {
+                    double ang = a * Math.PI / 3.0;
+                    var ln = new System.Windows.Shapes.Line { X1 = fcx - Math.Cos(ang) * fr, Y1 = fcy - Math.Sin(ang) * fr, X2 = fcx + Math.Cos(ang) * fr, Y2 = fcy + Math.Sin(ang) * fr, Stroke = fg, StrokeThickness = 1.15 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
                     canvas.Children.Add(ln);
                 }
             }
@@ -5539,6 +5652,39 @@ namespace RuWeatherWidget
                     Canvas.SetTop(rotor, rotors[r, 1] * s - 1.5 * s);
                     canvas.Children.Add(rotor);
                 }
+            }
+            else if (category == "pvo")
+            {
+                // Air defense radar crosshair inside triangle
+                double cx = 12.0 * s, cy = 14.8 * s;
+                var ring = new Ellipse { Width = 7.4 * s, Height = 7.4 * s, Stroke = fg, StrokeThickness = 1.35 * s };
+                Canvas.SetLeft(ring, cx - 3.7 * s);
+                Canvas.SetTop(ring, cy - 3.7 * s);
+                canvas.Children.Add(ring);
+                var dot = new Ellipse { Width = 2.4 * s, Height = 2.4 * s, Fill = fg };
+                Canvas.SetLeft(dot, cx - 1.2 * s);
+                Canvas.SetTop(dot, cy - 1.2 * s);
+                canvas.Children.Add(dot);
+                canvas.Children.Add(new System.Windows.Shapes.Line { X1 = cx, Y1 = cy - 4.6 * s, X2 = cx, Y2 = cy - 2.4 * s, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+                canvas.Children.Add(new System.Windows.Shapes.Line { X1 = cx, Y1 = cy + 2.4 * s, X2 = cx, Y2 = cy + 4.6 * s, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+                canvas.Children.Add(new System.Windows.Shapes.Line { X1 = cx - 4.6 * s, Y1 = cy, X2 = cx - 2.4 * s, Y2 = cy, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+                canvas.Children.Add(new System.Windows.Shapes.Line { X1 = cx + 2.4 * s, Y1 = cy, X2 = cx + 4.6 * s, Y2 = cy, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+            }
+            else if (category == "shelling")
+            {
+                // 8-point burst star for artillery / shelling alert
+                var burst = new System.Windows.Shapes.Polygon();
+                var pts = new PointCollection();
+                double cx = 12.0 * s, cy = 14.8 * s;
+                for (int i = 0; i < 12; i++)
+                {
+                    double ang = i * Math.PI / 6.0 - Math.PI / 2.0;
+                    double r = (i % 2 == 0) ? 4.4 * s : 2.0 * s;
+                    pts.Add(new Point(cx + Math.Cos(ang) * r, cy + Math.Sin(ang) * r));
+                }
+                burst.Points = pts;
+                burst.Fill = fg;
+                canvas.Children.Add(burst);
             }
             else if (category == "missile")
             {
@@ -5566,12 +5712,16 @@ namespace RuWeatherWidget
                 drop.Points = new PointCollection()
                 {
                     new Point(12.0 * s, 9.8 * s),
-                    new Point(15.0 * s, 15.2 * s),
+                    new Point(14.8 * s, 15.0 * s),
                     new Point(12.0 * s, 18.2 * s),
-                    new Point(9.0 * s, 15.2 * s)
+                    new Point(9.2 * s, 15.0 * s)
                 };
                 drop.Fill = fg;
                 canvas.Children.Add(drop);
+                var d1 = new System.Windows.Shapes.Line { X1 = 8.4 * s, Y1 = 15.6 * s, X2 = 7.6 * s, Y2 = 17.6 * s, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                var d2 = new System.Windows.Shapes.Line { X1 = 16.2 * s, Y1 = 15.6 * s, X2 = 15.4 * s, Y2 = 17.6 * s, Stroke = fg, StrokeThickness = 1.2 * s, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                canvas.Children.Add(d1);
+                canvas.Children.Add(d2);
             }
             else
             {
