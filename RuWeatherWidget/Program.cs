@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.2";
+        public const string AppVersion = "1.5.3";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -2599,8 +2599,8 @@ namespace RuWeatherWidget
             _txtCond.MaxWidth = 122;
             _txtCond.Cursor = Cursors.Hand;
 
-            textStack.Children.Add(_txtTemp);
-            textStack.Children.Add(_txtCond);
+            textStack.Children.Add(HoverMarquee.Wrap(_txtTemp, false, 122));
+            textStack.Children.Add(HoverMarquee.Wrap(_txtCond, false, 122));
             stack.Children.Add(textStack);
 
             _hoverBorder.Child = stack;
@@ -2626,6 +2626,8 @@ namespace RuWeatherWidget
             if (_isHovered == hovered) return;
             _isHovered = hovered;
             UpdateHoverVisual();
+            HoverMarquee.SetHovered(_txtTemp, hovered);
+            HoverMarquee.SetHovered(_txtCond, hovered);
         }
 
         private void UpdateHoverVisual()
@@ -3971,8 +3973,9 @@ namespace RuWeatherWidget
             heroTextStack.Margin = new Thickness(12, 0, 0, 0);
             heroTextStack.VerticalAlignment = VerticalAlignment.Center;
 
-            var tempRow = new StackPanel();
-            tempRow.Orientation = Orientation.Horizontal;
+            var tempRow = new Grid();
+            tempRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+            tempRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
 
             _txtHeroTemp = new TextBlock();
             _txtHeroTemp.Text = "0°";
@@ -3988,9 +3991,13 @@ namespace RuWeatherWidget
             _txtHeroCond.Foreground = Brushes.White;
             _txtHeroCond.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             _txtHeroCond.Margin = new Thickness(10, 10, 0, 0);
+            _txtHeroCond.VerticalAlignment = VerticalAlignment.Center;
 
+            Grid.SetColumn(_txtHeroTemp, 0);
             tempRow.Children.Add(_txtHeroTemp);
-            tempRow.Children.Add(_txtHeroCond);
+            var heroCondWrap = HoverMarquee.Wrap(_txtHeroCond, true);
+            Grid.SetColumn(heroCondWrap, 1);
+            tempRow.Children.Add(heroCondWrap);
 
             _txtHeroFeels = new TextBlock();
             _txtHeroFeels.Text = "Ощущается как -3°";
@@ -4083,8 +4090,8 @@ namespace RuWeatherWidget
             _txtRadarStatus.Foreground = new SolidColorBrush(Color.FromRgb(76, 194, 255));
             _txtRadarStatus.Margin = new Thickness(0, 2, 0, 0);
 
-            headStack.Children.Add(_txtRadarCity);
-            headStack.Children.Add(_txtRadarStatus);
+            headStack.Children.Add(HoverMarquee.Wrap(_txtRadarCity, true));
+            headStack.Children.Add(HoverMarquee.Wrap(_txtRadarStatus, true));
             _headCard.Child = headStack;
             Grid.SetRow(_headCard, 0);
             _pageRadar.Children.Add(_headCard);
@@ -4734,8 +4741,8 @@ namespace RuWeatherWidget
                 db.Margin = new Thickness(0, 0, 0, 4);
 
                 var dg = new Grid();
-                dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(62) });
-                dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(30) });
+                dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(78) });
+                dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(28) });
                 dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
                 dg.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 
@@ -4755,7 +4762,7 @@ namespace RuWeatherWidget
                     Foreground = isLight ? new SolidColorBrush(Color.FromRgb(100, 100, 100)) : new SolidColorBrush(Color.FromRgb(180, 180, 180)),
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(8, 0, 8, 0)
+                    Margin = new Thickness(6, 0, 8, 0)
                 };
                 var dTemp = new TextBlock() {
                     Text = dp.TempMinMax,
@@ -4766,14 +4773,17 @@ namespace RuWeatherWidget
                     HorizontalAlignment = HorizontalAlignment.Right
                 };
 
-                Grid.SetColumn(dDay, 0);
+                var dDayWrap = HoverMarquee.Wrap(dDay, true);
+                var dCondWrap = HoverMarquee.Wrap(dCond, true);
+
+                Grid.SetColumn(dDayWrap, 0);
                 Grid.SetColumn(dIcon, 1);
-                Grid.SetColumn(dCond, 2);
+                Grid.SetColumn(dCondWrap, 2);
                 Grid.SetColumn(dTemp, 3);
 
-                dg.Children.Add(dDay);
+                dg.Children.Add(dDayWrap);
                 dg.Children.Add(dIcon);
-                dg.Children.Add(dCond);
+                dg.Children.Add(dCondWrap);
                 dg.Children.Add(dTemp);
 
                 db.Child = dg;
@@ -5740,6 +5750,133 @@ namespace RuWeatherWidget
                 Canvas.SetTop(dot, 16.4 * s);
                 canvas.Children.Add(dot);
             }
+        }
+    }
+
+    public static class HoverMarquee
+    {
+        private class MarqueeState
+        {
+            public Border Container;
+            public TranslateTransform Transform;
+            public double FixedWidth;
+            public bool IsRunning;
+        }
+
+        public static Border Wrap(TextBlock tb, bool attachOwnHover = true, double fixedWidth = double.NaN)
+        {
+            tb.TextWrapping = TextWrapping.NoWrap;
+            tb.TextTrimming = TextTrimming.CharacterEllipsis;
+
+            var tt = new TranslateTransform(0, 0);
+            tb.RenderTransform = tt;
+
+            var host = new StackPanel();
+            host.Orientation = Orientation.Horizontal;
+            host.VerticalAlignment = VerticalAlignment.Center;
+
+            var container = new Border();
+            container.ClipToBounds = true;
+            container.Background = Brushes.Transparent;
+            container.Margin = tb.Margin;
+            container.VerticalAlignment = tb.VerticalAlignment;
+            container.HorizontalAlignment = HorizontalAlignment.Stretch;
+            if (!double.IsNaN(fixedWidth))
+            {
+                container.Width = fixedWidth;
+                container.HorizontalAlignment = HorizontalAlignment.Left;
+                tb.MaxWidth = fixedWidth;
+            }
+            tb.Margin = new Thickness(0);
+            host.Children.Add(tb);
+            container.Child = host;
+
+            var state = new MarqueeState
+            {
+                Container = container,
+                Transform = tt,
+                FixedWidth = fixedWidth,
+                IsRunning = false
+            };
+            tb.Tag = state;
+
+            container.SizeChanged += (s, e) =>
+            {
+                if (!state.IsRunning && container.ActualWidth > 1)
+                {
+                    tb.MaxWidth = container.ActualWidth;
+                }
+            };
+
+            if (attachOwnHover)
+            {
+                container.MouseEnter += (s, e) => SetHovered(tb, true);
+                container.MouseLeave += (s, e) => SetHovered(tb, false);
+            }
+            tb.Unloaded += (s, e) => SetHovered(tb, false);
+
+            return container;
+        }
+
+        public static double MeasureNaturalWidth(TextBlock tb)
+        {
+            if (tb == null || string.IsNullOrEmpty(tb.Text)) return 0;
+            var ft = new FormattedText(
+                tb.Text,
+                CultureInfo.CurrentUICulture,
+                tb.FlowDirection,
+                new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch),
+                tb.FontSize,
+                Brushes.Black);
+            return ft.WidthIncludingTrailingWhitespace;
+        }
+
+        public static void SetHovered(TextBlock tb, bool hovered)
+        {
+            if (tb == null) return;
+            var state = tb.Tag as MarqueeState;
+            if (state == null) return;
+
+            if (!hovered)
+            {
+                if (state.IsRunning || state.Transform.X != 0)
+                {
+                    state.Transform.BeginAnimation(TranslateTransform.XProperty, null);
+                    state.Transform.X = 0;
+                    tb.TextTrimming = TextTrimming.CharacterEllipsis;
+                    double restW = !double.IsNaN(state.FixedWidth)
+                        ? state.FixedWidth
+                        : (state.Container.ActualWidth > 1 ? state.Container.ActualWidth : double.PositiveInfinity);
+                    tb.MaxWidth = restW;
+                    state.IsRunning = false;
+                }
+                return;
+            }
+
+            double avail = state.Container.ActualWidth;
+            if (avail <= 1 && !double.IsNaN(state.FixedWidth)) avail = state.FixedWidth;
+            if (avail <= 1) return;
+
+            double natural = MeasureNaturalWidth(tb);
+            if (natural <= avail + 1.5) return;
+
+            double overflow = (natural - avail) + 14.0;
+            double scrollSec = Math.Max(1.6, overflow / 40.0);
+
+            tb.TextTrimming = TextTrimming.None;
+            tb.MaxWidth = double.PositiveInfinity;
+            state.IsRunning = true;
+
+            var anim = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames();
+            anim.RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever;
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.0))));
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.35))));
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(-overflow, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.35 + scrollSec))));
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(-overflow, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.35 + scrollSec + 0.9))));
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.35 + scrollSec + 1.45))));
+            anim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.35 + scrollSec + 1.85))));
+
+            state.Transform.BeginAnimation(TranslateTransform.XProperty, anim);
         }
     }
 
