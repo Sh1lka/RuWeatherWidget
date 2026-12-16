@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("RuWeatherWidget Setup")]
 [assembly: AssemblyDescription("Установщик виджета погоды RuWeatherWidget для Windows 10/11")]
 [assembly: AssemblyProduct("RuWeatherWidget")]
-[assembly: AssemblyVersion("1.5.2.0")]
-[assembly: AssemblyFileVersion("1.5.2.0")]
-[assembly: AssemblyInformationalVersion("1.5.2")]
+[assembly: AssemblyVersion("1.5.3.0")]
+[assembly: AssemblyFileVersion("1.5.3.0")]
+[assembly: AssemblyInformationalVersion("1.5.3")]
 
 namespace RuWeatherInstaller
 {
@@ -317,7 +317,7 @@ namespace RuWeatherInstaller
                     if (key != null)
                     {
                         key.SetValue("DisplayName", "Виджет погоды (Русский для Windows 11)");
-                        key.SetValue("DisplayVersion", "1.5.2");
+                        key.SetValue("DisplayVersion", "1.5.3");
                         key.SetValue("Publisher", "Sh1lka");
                         key.SetValue("DisplayIcon", targetExe + ",0");
                         key.SetValue("InstallLocation", targetDir);
