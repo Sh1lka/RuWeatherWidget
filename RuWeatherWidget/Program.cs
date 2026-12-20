@@ -5517,6 +5517,22 @@ namespace RuWeatherWidget
             canvas.Width = size;
             canvas.Height = size;
 
+            string catKey = string.IsNullOrEmpty(category) ? "fog" : category.Trim().ToLowerInvariant();
+            var fluentBmp = GetWin11Icon("alert_" + catKey);
+            if (fluentBmp != null)
+            {
+                var img = new Image();
+                img.Source = fluentBmp;
+                img.Width = size;
+                img.Height = size;
+                img.Stretch = Stretch.Uniform;
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                Canvas.SetLeft(img, 0);
+                Canvas.SetTop(img, 0);
+                canvas.Children.Add(img);
+                return;
+            }
+
             double s = size / 24.0;
             Color triColor = severity >= 3
                 ? Color.FromRgb(232, 17, 35)
