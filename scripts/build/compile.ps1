@@ -14,8 +14,12 @@ $refs = @(
     "$destWidget\Microsoft.Web.WebView2.Core.dll"
 )
 $refArgs = ($refs | ForEach-Object { "/r:`"$_`"" }) -join " "
+$iconResArgs = ""
+if (Test-Path "$destWidget\icons") {
+    $iconResArgs = (Get-ChildItem "$destWidget\icons\*.png" | ForEach-Object { "/resource:`"$($_.FullName)`",win11_icon_$($_.Name)" }) -join " "
+}
 Remove-Item "$destWidget\RuWeatherWidget.exe" -ErrorAction SilentlyContinue
-$cmd = "& `"$net\csc.exe`" /target:winexe /win32icon:`"$destWidget\app.ico`" /out:`"$destWidget\RuWeatherWidget.exe`" $refArgs `"$destWidget\Program.cs`""
+$cmd = "& `"$net\csc.exe`" /target:winexe /optimize+ /win32icon:`"$destWidget\app.ico`" /out:`"$destWidget\RuWeatherWidget.exe`" $iconResArgs $refArgs `"$destWidget\Program.cs`""
 Invoke-Expression $cmd
 if (Test-Path "$destWidget\RuWeatherWidget.exe") {
     Write-Output "Compilation SUCCESS!"
