@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.3";
+        public const string AppVersion = "1.5.4";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -5213,16 +5213,60 @@ namespace RuWeatherWidget
 
     public static class WeatherIcons
     {
+        private static readonly Dictionary<string, System.Windows.Media.Imaging.BitmapImage> _win11Icons =
+            new Dictionary<string, System.Windows.Media.Imaging.BitmapImage>(StringComparer.OrdinalIgnoreCase);
+
+        private static System.Windows.Media.Imaging.BitmapImage GetWin11Icon(string iconType)
+        {
+            if (string.IsNullOrEmpty(iconType)) iconType = "cloudy";
+            System.Windows.Media.Imaging.BitmapImage cached;
+            if (_win11Icons.TryGetValue(iconType, out cached)) return cached;
+
+            try
+            {
+                var asm = typeof(WeatherIcons).Assembly;
+                string resName = "win11_icon_" + iconType + ".png";
+                using (var stream = asm.GetManifestResourceStream(resName))
+                {
+                    if (stream != null)
+                    {
+                        var ms = new MemoryStream();
+                        stream.CopyTo(ms);
+                        ms.Position = 0;
+                        var bi = new System.Windows.Media.Imaging.BitmapImage();
+                        bi.BeginInit();
+                        bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                        bi.StreamSource = ms;
+                        bi.EndInit();
+                        bi.Freeze();
+                        _win11Icons[iconType] = bi;
+                        return bi;
+                    }
+                }
+            }
+            catch { }
+            _win11Icons[iconType] = null;
+            return null;
+        }
+
         public static string DetermineIconType(string condition)
         {
             if (string.IsNullOrEmpty(condition)) return "cloudy";
             string c = condition.ToLower();
-            if (c.Contains("ясно") || c.Contains("солнечно")) return "sun";
-            if (c.Contains("перемен") || c.Contains("прояснен")) return "partly_cloudy";
-            if (c.Contains("гроза")) return "thunder";
+            if (c.Contains("гроз")) return "thunder";
+            if (c.Contains("ледян") || c.Contains("гололед") || c.Contains("гололёд")) return "freezing_rain";
+            if ((c.Contains("снег") && c.Contains("дожд")) || c.Contains("мокрый снег") || c.Contains("снегодожд")) return "sleet";
+            if (c.Contains("метел") || c.Contains("сильный снег") || c.Contains("снегопад") || c.Contains("вьюг")) return "heavy_snow";
+            if ((c.Contains("слаб") || c.Contains("небольш") || c.Contains("мелк")) && c.Contains("снег")) return "light_snow";
             if (c.Contains("снег")) return "snow";
-            if (c.Contains("дожд") || c.Contains("осадк") || c.Contains("ливень") || c.Contains("морос")) return "rain";
-            if (c.Contains("туман") || c.Contains("дымка") || c.Contains("мгла")) return "fog";
+            if (c.Contains("ливень") || c.Contains("сильный дожд")) return "heavy_rain";
+            if (((c.Contains("слаб") || c.Contains("небольш")) && (c.Contains("дожд") || c.Contains("осадк"))) || c.Contains("морос")) return "light_rain";
+            if (c.Contains("дожд") || c.Contains("осадк")) return "rain";
+            if (c.Contains("туман") || c.Contains("дымк") || c.Contains("мгл")) return "fog";
+            if (c.Contains("ветер") || c.Contains("ветрен") || c.Contains("шторм") || c.Contains("ураган")) return "wind";
+            if (c.Contains("ясно") || c.Contains("солнечно")) return "sun";
+            if (c.Contains("малооблач") || c.Contains("перемен") || c.Contains("прояснен")) return "partly_cloudy";
+            if (c.Contains("облач") && !c.Contains("пасмурн")) return "mostly_cloudy";
             return "cloudy";
         }
 
@@ -5261,11 +5305,13 @@ namespace RuWeatherWidget
             {
                 if (icon == "sun") return "moon";
                 if (icon == "partly_cloudy") return "partly_cloudy_night";
+                if (icon == "mostly_cloudy") return "mostly_cloudy_night";
             }
             else
             {
                 if (icon == "moon") return "sun";
                 if (icon == "partly_cloudy_night") return "partly_cloudy";
+                if (icon == "mostly_cloudy_night") return "mostly_cloudy";
             }
             return icon;
         }
@@ -5282,6 +5328,21 @@ namespace RuWeatherWidget
             canvas.Width = size;
             canvas.Height = size;
 
+            var win11Bmp = GetWin11Icon(iconType);
+            if (win11Bmp != null)
+            {
+                var img = new Image();
+                img.Source = win11Bmp;
+                img.Width = size;
+                img.Height = size;
+                img.Stretch = Stretch.Uniform;
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                Canvas.SetLeft(img, 0);
+                Canvas.SetTop(img, 0);
+                canvas.Children.Add(img);
+                return;
+            }
+
             if (iconType == "sun")
                 DrawSun(canvas, size, isLight);
             else if (iconType == "moon")
@@ -5292,9 +5353,9 @@ namespace RuWeatherWidget
                 DrawMoonBehindCloud(canvas, size, isLight);
             else if (iconType == "thunder")
                 DrawThunder(canvas, size, isLight);
-            else if (iconType == "snow")
+            else if (iconType == "snow" || iconType == "light_snow" || iconType == "heavy_snow" || iconType == "sleet")
                 DrawSnow(canvas, size, isLight);
-            else if (iconType == "rain")
+            else if (iconType == "rain" || iconType == "light_rain" || iconType == "heavy_rain" || iconType == "freezing_rain")
                 DrawRain(canvas, size, isLight);
             else if (iconType == "fog")
                 DrawFog(canvas, size, isLight);
