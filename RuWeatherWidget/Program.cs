@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.5";
+        public const string AppVersion = "1.5.6";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -2313,6 +2313,115 @@ namespace RuWeatherWidget
         }
 
         private bool _isFullscreenHidden = false;
+        private bool _win10RebarReserved = false;
+        private static int _cachedWinBuild = -1;
+
+        private static bool IsWindows10()
+        {
+            if (_cachedWinBuild < 0)
+            {
+                _cachedWinBuild = 0;
+                try
+                {
+                    using (var verKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                    {
+                        if (verKey != null)
+                        {
+                            var bStr = verKey.GetValue("CurrentBuildNumber") as string;
+                            int build;
+                            if (int.TryParse(bStr, out build)) _cachedWinBuild = build;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return _cachedWinBuild > 0 && _cachedWinBuild < 22000;
+        }
+
+        private void ReserveWin10TaskbarSpace(IntPtr hTray, int widgetLeftPx)
+        {
+            if (hTray == IntPtr.Zero || !IsWindows10()) return;
+            try
+            {
+                IntPtr hRebar = FindWindowEx(hTray, IntPtr.Zero, "ReBarWindow32", null);
+                if (hRebar == IntPtr.Zero) return;
+
+                int maxRight = widgetLeftPx - 6;
+                RECT rr;
+                if (!GetWindowRect(hRebar, out rr)) return;
+                int rebarH = rr.Bottom - rr.Top;
+                if (rebarH <= 0) return;
+
+                if (rr.Right > maxRight + 1)
+                {
+                    int newW = Math.Max(120, maxRight - rr.Left);
+                    SetWindowPos(hRebar, IntPtr.Zero, 0, 0, newW, rebarH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    _win10RebarReserved = true;
+                }
+
+                IntPtr hTaskSw = FindWindowEx(hRebar, IntPtr.Zero, "MSTaskSwWClass", null);
+                if (hTaskSw != IntPtr.Zero)
+                {
+                    RECT tr;
+                    if (GetWindowRect(hTaskSw, out tr) && tr.Right > maxRight + 1)
+                    {
+                        int newSwW = Math.Max(100, maxRight - tr.Left);
+                        SetWindowPos(hTaskSw, IntPtr.Zero, 0, 0, newSwW, tr.Bottom - tr.Top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        _win10RebarReserved = true;
+                    }
+
+                    IntPtr hTaskList = FindWindowEx(hTaskSw, IntPtr.Zero, "MSTaskListWClass", null);
+                    if (hTaskList != IntPtr.Zero)
+                    {
+                        RECT lr;
+                        if (GetWindowRect(hTaskList, out lr) && lr.Right > maxRight + 1)
+                        {
+                            int newListW = Math.Max(100, maxRight - lr.Left);
+                            SetWindowPos(hTaskList, IntPtr.Zero, 0, 0, newListW, lr.Bottom - lr.Top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                            _win10RebarReserved = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void RestoreWin10TaskbarSpace(IntPtr hTray)
+        {
+            if (!_win10RebarReserved) return;
+            _win10RebarReserved = false;
+            try
+            {
+                if (hTray == IntPtr.Zero) hTray = FindWindow("Shell_TrayWnd", null);
+                if (hTray == IntPtr.Zero) return;
+
+                IntPtr hRebar = FindWindowEx(hTray, IntPtr.Zero, "ReBarWindow32", null);
+                IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
+                if (hRebar == IntPtr.Zero || hNotify == IntPtr.Zero) return;
+
+                RECT rr, nr;
+                if (!GetWindowRect(hRebar, out rr) || !GetWindowRect(hNotify, out nr)) return;
+                int fullW = nr.Left - rr.Left;
+                if (fullW > (rr.Right - rr.Left) + 2)
+                {
+                    SetWindowPos(hRebar, IntPtr.Zero, 0, 0, fullW, rr.Bottom - rr.Top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    IntPtr hTaskSw = FindWindowEx(hRebar, IntPtr.Zero, "MSTaskSwWClass", null);
+                    if (hTaskSw != IntPtr.Zero)
+                    {
+                        RECT tr;
+                        if (GetWindowRect(hTaskSw, out tr))
+                        {
+                            int swW = nr.Left - tr.Left;
+                            if (swW > (tr.Right - tr.Left) + 2)
+                            {
+                                SetWindowPos(hTaskSw, IntPtr.Zero, 0, 0, swW, tr.Bottom - tr.Top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
 
         private static bool IsFullscreenActive(IntPtr widgetHwnd)
         {
@@ -3283,6 +3392,7 @@ namespace RuWeatherWidget
                     {
                         _isFullscreenHidden = true;
                         _app.CloseFlyout();
+                        RestoreWin10TaskbarSpace(hTray);
                         SetWindowPos(helper.Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
                     }
                     return;
@@ -3340,6 +3450,15 @@ namespace RuWeatherWidget
                 {
                     SetWindowPos(helper.Handle, HWND_TOPMOST, targetX, targetY, targetW, targetH, SWP_SHOWWINDOW | SWP_NOACTIVATE);
                 }
+
+                if (alignRight && IsWindows10())
+                {
+                    ReserveWin10TaskbarSpace(hTray, targetX);
+                }
+                else if (_win10RebarReserved)
+                {
+                    RestoreWin10TaskbarSpace(hTray);
+                }
             }
         }
 
@@ -3377,6 +3496,7 @@ namespace RuWeatherWidget
             try
             {
                 IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+                RestoreWin10TaskbarSpace(hTray);
                 if (hTray != IntPtr.Zero)
                 {
                     SetWindowRgn(hTray, IntPtr.Zero, true);
