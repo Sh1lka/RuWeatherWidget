@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.5.5
+# RuWeatherWidget v1.5.6
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.5.5-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.5.6-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -59,6 +59,9 @@
 </p>
 
 ---
+
+## 🚀 Что нового в версии 1.5.6
+- **Исправлено наложение кнопок панели задач в Windows 10:** когда включён режим «Группировать кнопки на панели задач: при переполнении / никогда», виджет теперь автоматически резервирует собственное место слева от системного трея (`ReBarWindow32` / `MSTaskSwWClass`), чтобы открытые окна не наезжали на виджет. При закрытии виджета или переходе в полноэкранный режим ширина панели задач автоматически восстанавливается.
 
 ## 🚀 Что нового в версии 1.5.5
 - **Значок и бейдж при появлении обновлений:** виджет автоматически и тихо проверяет наличие новой версии на GitHub при запуске и далее каждые 6 часов. При выходе обновления:
