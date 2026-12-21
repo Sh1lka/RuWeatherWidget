@@ -1,9 +1,9 @@
-# RuWeatherWidget v1.5.4
+# RuWeatherWidget v1.5.5
 
 > **Нативный погодный виджет для панели задач Windows 11** с интерактивной картой осадков Яндекс.Погоды, подробным прогнозом на 5 дней, выбором сервиса погоды (Яндекс, AccuWeather, Mail.ru), современным меню в стиле Fluent Design и встроенным блокировщиком рекламы.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-1.5.4-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
+[![Version](https://img.shields.io/badge/Version-1.5.5-brightgreen.svg)](https://github.com/Sh1lka/RuWeatherWidget/releases)
 [![Framework](https://img.shields.io/badge/.NET-Framework%204.8%20%7C%20WPF-512BD4)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Web-Microsoft%20WebView2%20(Chromium)-008272)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -60,8 +60,13 @@
 
 ---
 
+## 🚀 Что нового в версии 1.5.5
+- **Значок и бейдж при появлении обновлений:** виджет автоматически и тихо проверяет наличие новой версии на GitHub при запуске и далее каждые 6 часов. При выходе обновления:
+  - В **настройках (контекстном меню)** пункт проверки обновлений подсвечивается красным индикатором и синим бейджем с номером новой версии (`Доступно обновление [vX.Y.Z]`).
+  - В **верхней панели всплывающего окна** появляется кнопка обновления `⬇` с красной точкой-уведомлением.
+
 ## 🚀 Что нового в версии 1.5.4
-- **Оригинальные Fluent-иконки погоды из виджета Windows 11:** в `RuWeatherWidget.exe` встроены 18 официальных объёмных иконок погоды Microsoft Windows 11 (`taskbar_v10`) — ясно (день/ночь), переменная облачность (день/ночь), облачно с прояснениями (день/ночь), пасмурно, туман, слабый дождь, дождь, сильный ливень, **снег с дождём (мокрый снег)**, ледяной дождь, небольшой снег, снег, сильный снегопад, гроза и ветер.
+- **Оригинальные Fluent-иконки погоды и предупреждений Windows 11:** в `RuWeatherWidget.exe` встроены 18 официальных объёмных иконок погоды Microsoft Windows 11 (`taskbar_v10`) и 13 Fluent-иконок предупреждений (погода + БПЛА, ПВО, ракетная опасность, обстрел).
 - **Точное распознавание смешанных осадков:** для «слабый снег с дождём», «дождь со снегом» и «мокрый снег» теперь отображается отдельная иконка облака с каплей и снежинкой.
 
 ## 🚀 Что нового в версии 1.5.3
