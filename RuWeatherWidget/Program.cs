@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.4";
+        public const string AppVersion = "1.5.5";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -390,12 +390,16 @@ namespace RuWeatherWidget
         private AppConfig _config = new AppConfig();
         private DispatcherTimer _refreshTimer;
         private DispatcherTimer _retryTimer;
+        private DispatcherTimer _updateCheckTimer;
         private int _retryAttempt = 0;
         private bool _hasValidWeather = false;
         private bool _lastFetchFailed = false;
         private int _isFetching = 0;
+        private int _isCheckingUpdates = 0;
         private string _configPath;
         private DateTime _lastToggle = DateTime.MinValue;
+        public bool UpdateAvailable { get; private set; }
+        public string AvailableUpdateVersion { get; private set; }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -439,6 +443,16 @@ namespace RuWeatherWidget
                 _refreshTimer.Interval = TimeSpan.FromMinutes(_config.RefreshIntervalMinutes > 0 ? _config.RefreshIntervalMinutes : 15);
                 _refreshTimer.Tick += (s, args) => FetchWeatherAsync();
                 _refreshTimer.Start();
+
+                _updateCheckTimer = new DispatcherTimer();
+                _updateCheckTimer.Interval = TimeSpan.FromSeconds(12);
+                _updateCheckTimer.Tick += (s, args) =>
+                {
+                    if (_updateCheckTimer.Interval.TotalMinutes < 60)
+                        _updateCheckTimer.Interval = TimeSpan.FromHours(6);
+                    CheckForUpdatesBackgroundAsync();
+                };
+                _updateCheckTimer.Start();
             }
             catch (Exception ex)
             {
@@ -623,6 +637,63 @@ namespace RuWeatherWidget
         public void ResetDismissedThreat()
         {
             _dismissedThreatKey = "";
+        }
+
+        public void SetUpdateAvailability(bool available, string latestVersion)
+        {
+            UpdateAvailable = available;
+            AvailableUpdateVersion = available ? (latestVersion ?? "") : "";
+            try
+            {
+                if (_flyoutWindow != null) _flyoutWindow.UpdateUpdateBadge();
+            }
+            catch { }
+        }
+
+        public void CheckForUpdatesBackgroundAsync()
+        {
+            if (Interlocked.CompareExchange(ref _isCheckingUpdates, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/Sh1lka/RuWeatherWidget/releases/latest");
+                    req.UserAgent = "RuWeatherWidget/" + AppVersion;
+                    req.Accept = "application/vnd.github.v3+json";
+                    req.Timeout = 8000;
+
+                    string json;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        json = sr.ReadToEnd();
+                    }
+
+                    var mTag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    var mUrl = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]*RuWeatherWidget_Setup\\.exe)\"");
+
+                    string tag = mTag.Success ? mTag.Groups[1].Value.TrimStart('v', 'V') : "";
+                    string dlUrl = mUrl.Success ? mUrl.Groups[1].Value : "";
+
+                    Version curV, remV;
+                    bool hasUpdate = !string.IsNullOrEmpty(tag) &&
+                                     !string.IsNullOrEmpty(dlUrl) &&
+                                     Version.TryParse(AppVersion, out curV) &&
+                                     Version.TryParse(tag, out remV) &&
+                                     remV > curV;
+
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        SetUpdateAvailability(hasUpdate, hasUpdate ? tag : "");
+                    }));
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _isCheckingUpdates, 0);
+                }
+            });
         }
 
         public void SetWeatherProvider(string provider)
@@ -2917,10 +2988,48 @@ namespace RuWeatherWidget
             menu.Items.Add(mTaskbarSettings);
 
             var mCheckUpdates = new MenuItem();
-            mCheckUpdates.Header = "⬇️  Проверить обновления (v" + Program.AppVersion + ")...";
+            if (_app.UpdateAvailable && !string.IsNullOrEmpty(_app.AvailableUpdateVersion))
+            {
+                var updHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                updHeader.Children.Add(new System.Windows.Shapes.Ellipse
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68)),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                updHeader.Children.Add(new TextBlock
+                {
+                    Text = "Доступно обновление",
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+                var pill = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0, 120, 215)),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "v" + _app.AvailableUpdateVersion,
+                        Foreground = Brushes.White,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Bold
+                    }
+                };
+                updHeader.Children.Add(pill);
+                mCheckUpdates.Header = updHeader;
+            }
+            else
+            {
+                mCheckUpdates.Header = "⬇️  Проверить обновления (v" + Program.AppVersion + ")...";
+            }
             mCheckUpdates.Click += delegate
             {
-                var dlg = new UpdateDialog();
+                var dlg = new UpdateDialog(_app);
                 dlg.ShowDialog();
             };
             menu.Items.Add(mCheckUpdates);
@@ -3297,6 +3406,7 @@ namespace RuWeatherWidget
         private Button _btnSearch;
         private Button _btnInterval;
         private Button _btnRefresh;
+        private Button _btnUpdate;
         private Button _btnClose;
 
         // Page 1 Forecast elements
@@ -3687,6 +3797,36 @@ namespace RuWeatherWidget
             _btnRefresh.Click += delegate { _app.FetchWeatherAsync(); };
             btnStack.Children.Add(_btnRefresh);
 
+            _btnUpdate = CreateIconButton("", "Доступно обновление");
+            var updBtnGrid = new Grid { Width = 22, Height = 22 };
+            updBtnGrid.Children.Add(new TextBlock
+            {
+                Text = "⬇",
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            updBtnGrid.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68)),
+                Stroke = Brushes.White,
+                StrokeThickness = 1,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 1, 0)
+            });
+            _btnUpdate.Content = updBtnGrid;
+            _btnUpdate.Visibility = Visibility.Collapsed;
+            _btnUpdate.Click += delegate
+            {
+                var dlg = new UpdateDialog(_app);
+                dlg.ShowDialog();
+            };
+            btnStack.Children.Add(_btnUpdate);
+
             _btnClose = CreateIconButton("✕", "Закрыть (Esc)");
             _btnClose.Click += delegate { Hide(); };
             btnStack.Children.Add(_btnClose);
@@ -3715,6 +3855,7 @@ namespace RuWeatherWidget
             Content = _mainBorder;
 
             ApplyTheme();
+            UpdateUpdateBadge();
             SetPage(0);
         }
 
@@ -4594,6 +4735,7 @@ namespace RuWeatherWidget
                 ApplyIconButtonTheme(_btnSearch, true);
                 ApplyIconButtonTheme(_btnInterval, true);
                 ApplyIconButtonTheme(_btnRefresh, true);
+                ApplyIconButtonTheme(_btnUpdate, true);
                 ApplyIconButtonTheme(_btnClose, true);
             }
             else
@@ -4627,11 +4769,26 @@ namespace RuWeatherWidget
                 ApplyIconButtonTheme(_btnSearch, false);
                 ApplyIconButtonTheme(_btnInterval, false);
                 ApplyIconButtonTheme(_btnRefresh, false);
+                ApplyIconButtonTheme(_btnUpdate, false);
                 ApplyIconButtonTheme(_btnClose, false);
             }
 
             UpdateTabStyle(_tabForecast, _currentPage == 0);
             UpdateTabStyle(_tabRadar, _currentPage == 1);
+        }
+
+        public void UpdateUpdateBadge()
+        {
+            if (_btnUpdate == null) return;
+            if (_app != null && _app.UpdateAvailable && !string.IsNullOrEmpty(_app.AvailableUpdateVersion))
+            {
+                _btnUpdate.ToolTip = "Доступно обновление v" + _app.AvailableUpdateVersion + " — нажмите для установки";
+                _btnUpdate.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _btnUpdate.Visibility = Visibility.Collapsed;
+            }
         }
 
         public void UpdateData(WeatherData d)
@@ -5959,6 +6116,7 @@ namespace RuWeatherWidget
 
     public class UpdateDialog : Window
     {
+        private Program _app;
         private TextBlock _txtStatus;
         private TextBox _txtNotes;
         private ProgressBar _progress;
@@ -5967,8 +6125,9 @@ namespace RuWeatherWidget
         private string _downloadUrl = "";
         private string _latestVer = "";
 
-        public UpdateDialog()
+        public UpdateDialog(Program app = null)
         {
+            _app = app;
             Title = "Проверка обновлений";
             Width = 420;
             Height = 320;
@@ -6109,6 +6268,7 @@ namespace RuWeatherWidget
 
                     Dispatcher.Invoke(new Action(() =>
                     {
+                        if (_app != null) _app.SetUpdateAvailability(hasUpdate, hasUpdate ? tag : "");
                         if (hasUpdate)
                         {
                             _latestVer = tag;
