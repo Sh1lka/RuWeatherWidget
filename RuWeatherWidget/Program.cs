@@ -226,7 +226,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.6";
+        public const string AppVersion = "1.5.7";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -1996,6 +1996,8 @@ namespace RuWeatherWidget
         private TextBlock _txtTemp;
         private TextBlock _txtCond;
         private DispatcherTimer _posTimer;
+        private DispatcherTimer _dayNightTimer;
+        private bool _lastNightState = false;
         private DispatcherTimer _alertCycleTimer;
         private bool _showThreatTurn = false;
         private bool _isHovered = false;
@@ -2604,6 +2606,25 @@ namespace RuWeatherWidget
                 }
             };
             _alertCycleTimer.Start();
+
+            // Day/night watcher: switch sun/moon icons right at sunrise/sunset without waiting for next fetch
+            _lastNightState = WeatherIcons.IsNightNow(_lastWeatherData);
+            _dayNightTimer = new DispatcherTimer();
+            _dayNightTimer.Interval = TimeSpan.FromSeconds(60);
+            _dayNightTimer.Tick += (s, e) =>
+            {
+                bool night = WeatherIcons.IsNightNow(_lastWeatherData);
+                if (night != _lastNightState)
+                {
+                    _lastNightState = night;
+                    if (_lastWeatherData != null)
+                    {
+                        UpdateWeather(_lastWeatherData);
+                        if (_app != null && _app.Flyout != null && _app.Flyout.IsVisible) _app.Flyout.UpdateData(_lastWeatherData);
+                    }
+                }
+            };
+            _dayNightTimer.Start();
 
             Closed += delegate {
                 if (_hWinEventHook != IntPtr.Zero)
@@ -5583,12 +5604,14 @@ namespace RuWeatherWidget
                 if (icon == "sun") return "moon";
                 if (icon == "partly_cloudy") return "partly_cloudy_night";
                 if (icon == "mostly_cloudy") return "mostly_cloudy_night";
+                if (icon == "rain") return "rain_night";
             }
             else
             {
                 if (icon == "moon") return "sun";
                 if (icon == "partly_cloudy_night") return "partly_cloudy";
                 if (icon == "mostly_cloudy_night") return "mostly_cloudy";
+                if (icon == "rain_night") return "rain";
             }
             return icon;
         }
@@ -5632,7 +5655,7 @@ namespace RuWeatherWidget
                 DrawThunder(canvas, size, isLight);
             else if (iconType == "snow" || iconType == "light_snow" || iconType == "heavy_snow" || iconType == "sleet")
                 DrawSnow(canvas, size, isLight);
-            else if (iconType == "rain" || iconType == "light_rain" || iconType == "heavy_rain" || iconType == "freezing_rain")
+            else if (iconType == "rain" || iconType == "rain_night" || iconType == "light_rain" || iconType == "heavy_rain" || iconType == "freezing_rain")
                 DrawRain(canvas, size, isLight);
             else if (iconType == "fog")
                 DrawFog(canvas, size, isLight);
