@@ -86,6 +86,16 @@ namespace RuWeatherWidget
         public List<string> RecentCities = new List<string>() { "Санкт-Петербург", "Москва", "Новосибирск" };
     }
 
+    public class CitySuggestion
+    {
+        public string Name;
+        public string Subtitle;
+        public string Slug;
+        public double Lat;
+        public double Lon;
+        public bool HasCoords;
+    }
+
     public static class CityResolver
     {
         private static readonly Dictionary<string, Tuple<double, double, string>> KnownCities = 
@@ -173,6 +183,131 @@ namespace RuWeatherWidget
             return sb.ToString();
         }
 
+        private static string NormalizeCityKey(string s)
+        {
+            return (s ?? "").Trim().ToLowerInvariant().Replace('ё', 'е');
+        }
+
+        public static List<CitySuggestion> GetLocalSuggestions(string query, int maxResults = 6)
+        {
+            var res = new List<CitySuggestion>();
+            string q = NormalizeCityKey(query);
+            if (q.Length == 0) return res;
+
+            var starts = new List<CitySuggestion>();
+            var contains = new List<CitySuggestion>();
+            foreach (var kv in KnownCities)
+            {
+                string nk = NormalizeCityKey(kv.Key);
+                if (nk.StartsWith(q))
+                {
+                    starts.Add(new CitySuggestion
+                    {
+                        Name = kv.Key,
+                        Subtitle = "Россия",
+                        Lat = kv.Value.Item1,
+                        Lon = kv.Value.Item2,
+                        Slug = kv.Value.Item3,
+                        HasCoords = true
+                    });
+                }
+                else if (q.Length >= 2 && nk.Contains(q))
+                {
+                    contains.Add(new CitySuggestion
+                    {
+                        Name = kv.Key,
+                        Subtitle = "Россия",
+                        Lat = kv.Value.Item1,
+                        Lon = kv.Value.Item2,
+                        Slug = kv.Value.Item3,
+                        HasCoords = true
+                    });
+                }
+            }
+            foreach (var item in starts)
+            {
+                if (res.Count >= maxResults) break;
+                res.Add(item);
+            }
+            foreach (var item in contains)
+            {
+                if (res.Count >= maxResults) break;
+                res.Add(item);
+            }
+            return res;
+        }
+
+        public static List<CitySuggestion> FetchOnlineSuggestions(string query, int maxResults = 7)
+        {
+            var res = new List<CitySuggestion>();
+            string q = (query ?? "").Trim();
+            if (q.Length < 2) return res;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+                string url = "https://geocoding-api.open-meteo.com/v1/search?name=" + Uri.EscapeDataString(q) + "&count=" + maxResults + "&language=ru&format=json";
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "RuWeatherWidget/" + Program.AppVersion;
+                req.Timeout = 4000;
+                string json;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    json = sr.ReadToEnd();
+                }
+
+                int rIdx = json.IndexOf("\"results\"");
+                if (rIdx < 0) return res;
+                string arrPart = json.Substring(rIdx);
+                var objMatches = Regex.Matches(arrPart, "\\{[^{}]*\"name\"\\s*:\\s*\"[^\"]+\"[^{}]*\\}");
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (Match m in objMatches)
+                {
+                    string obj = m.Value;
+                    var mName = Regex.Match(obj, "\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    var mLat = Regex.Match(obj, "\"latitude\"\\s*:\\s*([\\d\\.\\-]+)");
+                    var mLon = Regex.Match(obj, "\"longitude\"\\s*:\\s*([\\d\\.\\-]+)");
+                    if (!mName.Success || !mLat.Success || !mLon.Success) continue;
+
+                    string name = Regex.Unescape(mName.Groups[1].Value);
+                    var mAdmin = Regex.Match(obj, "\"admin1\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    var mCountry = Regex.Match(obj, "\"country\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    string admin = mAdmin.Success ? Regex.Unescape(mAdmin.Groups[1].Value) : "";
+                    string country = mCountry.Success ? Regex.Unescape(mCountry.Groups[1].Value) : "";
+
+                    string sub = "";
+                    if (!string.IsNullOrEmpty(admin) && !string.Equals(admin, name, StringComparison.OrdinalIgnoreCase))
+                        sub = admin;
+                    if (!string.IsNullOrEmpty(country))
+                        sub = string.IsNullOrEmpty(sub) ? country : (sub + ", " + country);
+
+                    string dedupKey = NormalizeCityKey(name) + "|" + NormalizeCityKey(sub);
+                    if (!seen.Add(dedupKey)) continue;
+
+                    double lat, lon;
+                    if (!double.TryParse(mLat.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out lat)) continue;
+                    if (!double.TryParse(mLon.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out lon)) continue;
+
+                    string slug = Transliterate(name);
+                    Tuple<double, double, string> known;
+                    if (KnownCities.TryGetValue(name, out known)) slug = known.Item3;
+
+                    res.Add(new CitySuggestion
+                    {
+                        Name = name,
+                        Subtitle = sub,
+                        Lat = lat,
+                        Lon = lon,
+                        Slug = slug,
+                        HasCoords = true
+                    });
+                    if (res.Count >= maxResults) break;
+                }
+            }
+            catch { }
+            return res;
+        }
+
         public static bool ResolveCity(string cityName, out string displayName, out string slug, out double lat, out double lon)
         {
             cityName = (cityName ?? "").Trim();
@@ -226,7 +361,7 @@ namespace RuWeatherWidget
 
     public class Program : Application
     {
-        public const string AppVersion = "1.5.7";
+        public const string AppVersion = "1.5.8";
 
         [DllImport("user32.dll")]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
@@ -5133,20 +5268,34 @@ namespace RuWeatherWidget
     {
         private Program _app;
         private TextBox _txtCity;
+        private ListBox _lstSuggestions;
         private TextBlock _lblStatus;
         private Button _btnApply;
         private Button _btnCancel;
+        private DispatcherTimer _debounceTimer;
+        private int _searchSeq = 0;
+        private bool _suppressTextChanged = false;
+        private List<CitySuggestion> _currentSuggestions = new List<CitySuggestion>();
+        private CitySuggestion _selectedSuggestion = null;
 
         public CitySearchDialog(Program app)
         {
             _app = app;
 
             Title = "Выбор города";
-            Width = 420;
-            Height = 330;
+            Width = 440;
+            Height = 410;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+
+            _debounceTimer = new DispatcherTimer();
+            _debounceTimer.Interval = TimeSpan.FromMilliseconds(220);
+            _debounceTimer.Tick += (s, e) =>
+            {
+                _debounceTimer.Stop();
+                TriggerOnlineSearch(_txtCity.Text.Trim());
+            };
 
             BuildUI();
         }
@@ -5161,8 +5310,8 @@ namespace RuWeatherWidget
             root.Margin = new Thickness(20);
             root.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Header
             root.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Input
-            root.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Fast chips
-            root.RowDefinitions.Add(new RowDefinition() { Height = new GridLength(1, GridUnitType.Star) }); // Status
+            root.RowDefinitions.Add(new RowDefinition() { Height = new GridLength(1, GridUnitType.Star) }); // Suggestions / Chips
+            root.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Status
             root.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Buttons
 
             // Header
@@ -5172,16 +5321,16 @@ namespace RuWeatherWidget
                 FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 10)
             };
             Grid.SetRow(lblTitle, 0);
             root.Children.Add(lblTitle);
 
             // Input
-            var inputStack = new StackPanel() { Margin = new Thickness(0, 0, 0, 10) };
+            var inputStack = new StackPanel() { Margin = new Thickness(0, 0, 0, 8) };
             var lblInput = new TextBlock()
             {
-                Text = "Введите название города на русском или выберите ниже:",
+                Text = "Начните вводить название города — подсказки появятся автоматически:",
                 FontSize = 11.5,
                 Foreground = isLight ? new SolidColorBrush(Color.FromRgb(100, 100, 100)) : new SolidColorBrush(Color.FromRgb(180, 180, 180)),
                 Margin = new Thickness(0, 0, 0, 6)
@@ -5196,20 +5345,102 @@ namespace RuWeatherWidget
                 Background = isLight ? Brushes.White : new SolidColorBrush(Color.FromRgb(44, 44, 44)),
                 Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White,
                 BorderBrush = isLight ? new SolidColorBrush(Color.FromRgb(200, 200, 200)) : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(1),
+                CaretBrush = isLight ? Brushes.Black : Brushes.White
             };
-            _txtCity.KeyDown += (s, e) =>
+            _txtCity.TextChanged += OnCityTextChanged;
+            _txtCity.PreviewKeyDown += (s, e) =>
             {
-                if (e.Key == Key.Enter) ApplyCity();
-                else if (e.Key == Key.Escape) Close();
+                if (e.Key == Key.Down)
+                {
+                    if (_lstSuggestions.Visibility == Visibility.Visible && _lstSuggestions.Items.Count > 0)
+                    {
+                        int next = _lstSuggestions.SelectedIndex + 1;
+                        if (next >= _lstSuggestions.Items.Count) next = 0;
+                        _lstSuggestions.SelectedIndex = next;
+                        _lstSuggestions.ScrollIntoView(_lstSuggestions.SelectedItem);
+                        e.Handled = true;
+                    }
+                }
+                else if (e.Key == Key.Up)
+                {
+                    if (_lstSuggestions.Visibility == Visibility.Visible && _lstSuggestions.Items.Count > 0)
+                    {
+                        int prev = _lstSuggestions.SelectedIndex - 1;
+                        if (prev < 0) prev = _lstSuggestions.Items.Count - 1;
+                        _lstSuggestions.SelectedIndex = prev;
+                        _lstSuggestions.ScrollIntoView(_lstSuggestions.SelectedItem);
+                        e.Handled = true;
+                    }
+                }
+                else if (e.Key == Key.Tab)
+                {
+                    if (_lstSuggestions.Visibility == Visibility.Visible && _currentSuggestions.Count > 0)
+                    {
+                        int idx = _lstSuggestions.SelectedIndex >= 0 ? _lstSuggestions.SelectedIndex : 0;
+                        if (idx < _currentSuggestions.Count)
+                        {
+                            var pick = _currentSuggestions[idx];
+                            _selectedSuggestion = pick;
+                            _suppressTextChanged = true;
+                            _txtCity.Text = pick.Name;
+                            _txtCity.CaretIndex = _txtCity.Text.Length;
+                            _suppressTextChanged = false;
+                            e.Handled = true;
+                        }
+                    }
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    if (_lstSuggestions.Visibility == Visibility.Visible && _lstSuggestions.SelectedIndex >= 0 && _lstSuggestions.SelectedIndex < _currentSuggestions.Count)
+                    {
+                        ApplySuggestion(_currentSuggestions[_lstSuggestions.SelectedIndex]);
+                    }
+                    else
+                    {
+                        ApplyCity();
+                    }
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    Close();
+                    e.Handled = true;
+                }
             };
             inputStack.Children.Add(_txtCity);
 
             Grid.SetRow(inputStack, 1);
             root.Children.Add(inputStack);
 
+            // Middle area: Live Suggestions ListBox + Quick Chips below
+            var midStack = new Grid();
+            midStack.RowDefinitions.Add(new RowDefinition() { Height = new GridLength(1, GridUnitType.Star) });
+            midStack.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto });
+
+            _lstSuggestions = new ListBox()
+            {
+                Background = isLight ? Brushes.White : new SolidColorBrush(Color.FromRgb(40, 40, 44)),
+                Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White,
+                BorderBrush = isLight ? new SolidColorBrush(Color.FromRgb(205, 205, 205)) : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed,
+                Cursor = Cursors.Hand
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(_lstSuggestions, ScrollBarVisibility.Disabled);
+            _lstSuggestions.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_lstSuggestions.SelectedIndex >= 0 && _lstSuggestions.SelectedIndex < _currentSuggestions.Count)
+                {
+                    ApplySuggestion(_currentSuggestions[_lstSuggestions.SelectedIndex]);
+                }
+            };
+            Grid.SetRow(_lstSuggestions, 0);
+            midStack.Children.Add(_lstSuggestions);
+
             // Fast chips
-            var wrap = new WrapPanel() { Margin = new Thickness(0, 0, 0, 10) };
+            var wrap = new WrapPanel() { Margin = new Thickness(0, 2, 0, 6) };
             string[] quick = new string[] { "Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Самара", "Сочи", "Владивосток" };
             foreach (var q in quick)
             {
@@ -5228,13 +5459,19 @@ namespace RuWeatherWidget
                 };
                 btnChip.Click += delegate
                 {
+                    _selectedSuggestion = null;
+                    _suppressTextChanged = true;
                     _txtCity.Text = c;
+                    _suppressTextChanged = false;
                     ApplyCity();
                 };
                 wrap.Children.Add(btnChip);
             }
-            Grid.SetRow(wrap, 2);
-            root.Children.Add(wrap);
+            Grid.SetRow(wrap, 1);
+            midStack.Children.Add(wrap);
+
+            Grid.SetRow(midStack, 2);
+            root.Children.Add(midStack);
 
             // Status
             _lblStatus = new TextBlock()
@@ -5242,7 +5479,8 @@ namespace RuWeatherWidget
                 Text = "",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(0, 120, 215)),
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 0, 0, 8),
+                MinHeight = 16
             };
             Grid.SetRow(_lblStatus, 3);
             root.Children.Add(_lblStatus);
@@ -5288,14 +5526,149 @@ namespace RuWeatherWidget
             root.Children.Add(btnGrid);
 
             Content = root;
-            Loaded += delegate { _txtCity.Focus(); _txtCity.SelectAll(); };
+            Loaded += delegate
+            {
+                _suppressTextChanged = true;
+                _txtCity.Focus();
+                _txtCity.SelectAll();
+                _suppressTextChanged = false;
+            };
+        }
+
+        private void OnCityTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_suppressTextChanged) return;
+            _selectedSuggestion = null;
+            string q = (_txtCity.Text ?? "").Trim();
+            _debounceTimer.Stop();
+
+            if (q.Length == 0)
+            {
+                _currentSuggestions.Clear();
+                _lstSuggestions.Items.Clear();
+                _lstSuggestions.Visibility = Visibility.Collapsed;
+                _lblStatus.Text = "";
+                return;
+            }
+
+            var local = CityResolver.GetLocalSuggestions(q, 6);
+            RenderSuggestions(local);
+
+            if (q.Length >= 2)
+            {
+                _debounceTimer.Start();
+            }
+        }
+
+        private void TriggerOnlineSearch(string query)
+        {
+            if (string.IsNullOrEmpty(query) || query.Length < 2) return;
+            int mySeq = Interlocked.Increment(ref _searchSeq);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                var online = CityResolver.FetchOnlineSuggestions(query, 7);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (mySeq != _searchSeq) return;
+                    string curText = (_txtCity.Text ?? "").Trim();
+                    if (!string.Equals(curText, query, StringComparison.OrdinalIgnoreCase)) return;
+
+                    var merged = new List<CitySuggestion>();
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var loc in CityResolver.GetLocalSuggestions(query, 4))
+                    {
+                        string k = loc.Name.ToLowerInvariant().Replace('ё', 'е');
+                        if (seen.Add(k)) merged.Add(loc);
+                    }
+                    foreach (var item in online)
+                    {
+                        string k = item.Name.ToLowerInvariant().Replace('ё', 'е') + "|" + (item.Subtitle ?? "").ToLowerInvariant();
+                        string kSimple = item.Name.ToLowerInvariant().Replace('ё', 'е');
+                        if (seen.Contains(kSimple) && string.Equals(item.Subtitle, "Россия", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (seen.Add(k)) merged.Add(item);
+                        if (merged.Count >= 8) break;
+                    }
+                    RenderSuggestions(merged);
+                }));
+            });
+        }
+
+        private void RenderSuggestions(List<CitySuggestion> items)
+        {
+            bool isLight = ThemeManager.IsAppLight();
+            _currentSuggestions = items ?? new List<CitySuggestion>();
+            _lstSuggestions.Items.Clear();
+
+            if (_currentSuggestions.Count == 0)
+            {
+                _lstSuggestions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            foreach (var it in _currentSuggestions)
+            {
+                var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 3, 4, 3) };
+                sp.Children.Add(new TextBlock
+                {
+                    Text = "📍 " + it.Name,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 24)) : Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                if (!string.IsNullOrEmpty(it.Subtitle))
+                {
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = "  •  " + it.Subtitle,
+                        FontSize = 11,
+                        Foreground = isLight ? new SolidColorBrush(Color.FromRgb(110, 110, 110)) : new SolidColorBrush(Color.FromRgb(165, 170, 180)),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
+                _lstSuggestions.Items.Add(sp);
+            }
+
+            _lstSuggestions.Visibility = Visibility.Visible;
+            _lstSuggestions.SelectedIndex = 0;
+        }
+
+        private void ApplySuggestion(CitySuggestion pick)
+        {
+            if (pick == null) return;
+            _debounceTimer.Stop();
+            _btnApply.IsEnabled = false;
+            _suppressTextChanged = true;
+            _txtCity.Text = pick.Name;
+            _suppressTextChanged = false;
+            _lstSuggestions.Visibility = Visibility.Collapsed;
+
+            _app.SetCity(pick.Name, pick.Slug, pick.Lat, pick.Lon);
+            _lblStatus.Text = "✅ Город установлен: " + pick.Name;
+            _lblStatus.Foreground = new SolidColorBrush(Color.FromRgb(40, 180, 40));
+
+            var timer = new DispatcherTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(350);
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                Close();
+            };
+            timer.Start();
         }
 
         private void ApplyCity()
         {
+            if (_selectedSuggestion != null)
+            {
+                ApplySuggestion(_selectedSuggestion);
+                return;
+            }
             string input = _txtCity.Text.Trim();
             if (string.IsNullOrEmpty(input)) return;
 
+            _debounceTimer.Stop();
             _btnApply.IsEnabled = false;
             _lblStatus.Text = "Поиск и проверка города...";
             _lblStatus.Foreground = new SolidColorBrush(Color.FromRgb(0, 120, 215));
